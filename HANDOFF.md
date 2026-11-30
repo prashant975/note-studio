@@ -27,7 +27,14 @@ The user: "this app ask again and again for sign in fix this it was not saving t
     not reach Google … Check the internet connection".
 - **Tests:** `tests/test_signin_restore.py` (6), with a stand-in that restores as the engine copy does. Full suite 510
   passed, 19 skipped.
-- **Not built, installed or committed.**
+- **Committed** `22e31a4` and pushed. **Mac 2026.11.30.2 built and installed** (14:17, as 2026.11.30.1):
+  - Database and categories copied to `~/NoteStudio_backups/*-before-install-20261130-141648`.
+  - Quit by AppleScript, swapped by move, opened. It answered in 4 s.
+  - Settings first said "Checking the saved Google sign-in with PW…", then "Signed in as prashant.kumar15@pw.live" a
+    few seconds later, with no sign-in asked.
+  - The replaced app was deleted; `dist/` is empty.
+  - Gates `before_install_20261130_2` → `after_…`: nothing lost (only the database changed); drift clean.
+  - Not published to the team folder.
 
 ## New notes made 3 at a time; audio lines spoken 4 at a time — 30 November 2026
 
