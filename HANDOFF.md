@@ -1,5 +1,34 @@
 # Note Studio — Handoff (newest first)
 
+## The saved Google sign-in is kept: no more "Sign in" again and again — 30 November 2026
+
+The user: "this app ask again and again for sign in fix this it was not saving the sign in tokken".
+- **The token was saved:** `~/.note_studio/sheets/tokens/<sha>.json`, encrypted with a key in the login Keychain
+  (`live.pw.NoteCraft`). After the 14:07 install the app restored it by itself.
+- **Causes, in the copied `sheets_bridge.auth_session.AutomationAuth._restore_once` (engine copy, not edited):**
+  - It restores once per process and sets `_restored = True` before the slow work (token refresh plus the PW
+    allowlist, about 1.2 s).
+  - So for the first seconds after NoteCraft opens, `account()` is None. A run started then fails with "Sign in with
+    Google in Settings" and holds the queue, and the Settings page shows "signed out".
+  - A restore that failed (no Wi-Fi yet after sleep, a network hiccup) was never tried again in that process.
+  - Closing NoteCraft's window quits it: `studio.log` shows at least 4 starts before run 19 (30 Nov 13:37), which
+    failed so.
+  - Shown on the real sign-in with `scratchpad/signin_race.py`: the old way gave no account right after the start;
+    the fixed way gave the account after 1.2 s.
+- **Fix, in `note_studio/signin.py`:**
+  - `warm()` runs the restore in a thread NoteCraft tracks (`_restore`).
+  - `_ready_account()` / `ready_account()` wait up to `RESTORE_WAIT = 30` s for a restore under way. While a saved
+    token exists, they try a failed restore again every `RETRY_GAP = 10` s, by clearing `_restored`.
+  - Never after an explicit sign-out, during a sign-in, or when no token file exists (then they answer at once).
+  - Used by `google_token`, `proxy_token_provider`, `ensure_proxy` and `gdoc_service.account`.
+  - `snapshot()` says "checking" while restoring, and starts a new try (at most every 10 s) instead of
+    "signed_out", so the Settings page heals itself when the network is back.
+  - `google_token()` asks Google 3 times. Only a `RefreshError` reads "has expired"; a network failure reads "could
+    not reach Google … Check the internet connection".
+- **Tests:** `tests/test_signin_restore.py` (6), with a stand-in that restores as the engine copy does. Full suite 510
+  passed, 19 skipped.
+- **Not built, installed or committed.**
+
 ## New notes made 3 at a time; audio lines spoken 4 at a time — 30 November 2026
 
 The user: "can we increase the notes making process by running multiple generation one at a time". They chose

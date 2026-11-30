@@ -42,8 +42,7 @@ make_doc = gdoc_make.make
 
 
 def account():
-    current = signin.auth()
-    found = current.account() if current is not None else None
+    found = signin.ready_account()                # waits for a sign-in still being restored
     if found is None:
         raise signin.SignInNeeded("Sign in with Google in Settings, then press Try again.")
     return found

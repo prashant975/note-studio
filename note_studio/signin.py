@@ -4,17 +4,27 @@ The same account the old app uses: its token lives in the folder chosen in
 Settings (the old app's, or NoteCraft's own). Restoring a saved sign-in checks
 the PW allowlist over the network, so it runs in the background at start-up and
 pages only read the result (`snapshot`). Sign in opens the browser once.
+
+The copied AutomationAuth restores only once per process, and counts as restored
+from the moment it starts. So NoteCraft (30 Nov 2026: "asks again and again for
+sign in") waits for a restore still under way before a run, and tries a failed
+one again while a saved token is there (a start before the Wi-Fi is back, a
+network hiccup during the allowlist check). An explicit sign-out is never undone.
 """
 from __future__ import annotations
 
 import os
 from pathlib import Path
 import threading
+import time
 
 from . import old_app, paths
 
 _lock = threading.Lock()
 _state: dict = {"auth": None, "folder": None}
+_restore: dict = {"thread": None, "at": 0.0}      # NoteCraft's own restore thread and when it last started
+RESTORE_WAIT = 30.0      # seconds a run waits for a saved sign-in that is being restored
+RETRY_GAP = 10.0         # seconds between tries of a restore that found no account
 
 
 class SignInNeeded(RuntimeError):
@@ -52,7 +62,72 @@ def warm() -> None:
         return
     current = auth()
     if current is not None:
-        threading.Thread(target=current.status, name="signin-restore", daemon=True).start()
+        _start_restore(current)
+
+
+def _restoring() -> bool:
+    thread = _restore.get("thread")
+    return thread is not None and thread.is_alive()
+
+
+def _saved_token(current) -> bool:
+    """A token file is there to restore from (none: the person has never signed in here)."""
+    folder = getattr(current, "_dir", None)
+    if folder is None:
+        return False
+    try:
+        if any((Path(folder) / "tokens").glob("*.json")):
+            return True
+        token = getattr(getattr(current, "settings", None), "token_path", "")
+        return bool(token) and Path(token).is_file()
+    except OSError:
+        return False
+
+
+def _start_restore(current, again: bool = False) -> bool:
+    """Restore in a background thread NoteCraft tracks. With ``again``, a restore that found no
+    account is tried anew; never after a sign-out, during a sign-in, or once signed in."""
+    with _lock:
+        if _restoring():
+            return True
+        if again:
+            with current._lock:
+                if current._account is not None or current.signed_out or current._state == "pending":
+                    return False
+                current._restored = False
+        thread = threading.Thread(target=current.status, name="signin-restore", daemon=True)
+        _restore.update(thread=thread, at=time.time())
+        thread.start()
+        return True
+
+
+def _may_try_again(current) -> bool:
+    with current._lock:
+        account, pending = current._account, current._state == "pending"
+    return (account is None and not pending and not current.signed_out and not _offline()
+            and _saved_token(current))
+
+
+def ready_account(wait: float | None = None):
+    """The signed-in account for work about to start (see _ready_account), or None."""
+    current = auth()
+    return _ready_account(current, wait) if current is not None else None
+
+
+def _ready_account(current, wait: float | None = None):
+    """The signed-in account. While a saved sign-in is being restored, waits for it (up to
+    RESTORE_WAIT s); a restore that found nothing is tried again every RETRY_GAP s meanwhile."""
+    deadline = time.time() + (RESTORE_WAIT if wait is None else wait)
+    while True:
+        if not _restoring():
+            account = current.account()
+            if account is not None or not _may_try_again(current) or time.time() >= deadline:
+                return account
+            if time.time() - _restore["at"] >= RETRY_GAP:
+                _start_restore(current, again=True)
+        elif time.time() >= deadline:
+            return current.account()
+        time.sleep(0.2)
 
 
 def registration_ready() -> bool:
@@ -91,7 +166,10 @@ def _snapshot() -> dict:
         return {"state": "pending", "email": "", "error": ""}
     if state == "error":
         return {"state": "error", "email": "", "error": error}
-    if not restored and not current.signed_out:
+    if (not restored and not current.signed_out) or _restoring():
+        return {"state": "checking", "email": "", "error": ""}
+    if _may_try_again(current) and time.time() - _restore["at"] >= RETRY_GAP:
+        _start_restore(current, again=True)            # e.g. the Wi-Fi is back: no new sign-in needed
         return {"state": "checking", "email": "", "error": ""}
     return {"state": "signed_out", "email": "", "error": ""}
 
@@ -130,17 +208,37 @@ def google_token() -> str:
     current = auth()
     if current is None:
         raise SignInNeeded("Choose in Settings whether NoteCraft uses the old app's sign-in, then sign in.")
-    account = current.account()
+    account = _ready_account(current)
     if account is None:
         raise SignInNeeded("Sign in with Google in Settings, then press Try again.")
-    try:
-        _renew_if_short(getattr(account, "creds", None))
-        token = account.access.token_provider()
-    except Exception as exc:
-        raise SignInNeeded("The Google sign-in has expired. Sign in again in Settings, then press Try again.") from exc
+    for attempt in range(3):
+        try:
+            _renew_if_short(getattr(account, "creds", None))
+            token = account.access.token_provider()
+            break
+        except Exception as exc:
+            if _refused(exc):
+                raise SignInNeeded("The Google sign-in has expired. Sign in again in Settings, "
+                                   "then press Try again.") from exc
+            if attempt == 2:                   # Google could not be reached: the sign-in itself is fine
+                raise SignInNeeded("NoteCraft could not reach Google to renew the sign-in. Check the internet "
+                                   "connection, then press Try again.") from exc
+            time.sleep(RENEW_PAUSE * (attempt + 1))
     if not token:
         raise SignInNeeded("Sign in with Google in Settings, then press Try again.")
     return token
+
+
+RENEW_PAUSE = 2.0        # seconds before asking Google again to renew (times the attempt); tests set 0
+
+
+def _refused(exc: BaseException) -> bool:
+    """Google said no to the saved sign-in itself (revoked or expired), not a network problem."""
+    try:
+        from google.auth.exceptions import RefreshError
+    except ImportError:                  # pragma: no cover - google-auth is always there
+        return False
+    return isinstance(exc, RefreshError)
 
 
 #: The engine reads a Drive class recording with this token in its first minutes,
@@ -171,7 +269,7 @@ def proxy_token_provider():
     current = auth()
     if current is None:
         raise SignInNeeded("Choose in Settings whether NoteCraft uses the old app's sign-in, then sign in.")
-    account = current.account()
+    account = _ready_account(current)
     if account is None:
         raise SignInNeeded("Sign in with Google in Settings, then press Try again.")
     return account.access.token_provider
@@ -186,7 +284,7 @@ def ensure_proxy(model: str = "", fallbacks=()) -> None:
     current = auth()
     if current is None:
         raise SignInNeeded("Choose in Settings whether NoteCraft uses the old app's sign-in, then sign in.")
-    account = current.account()
+    account = _ready_account(current)
     if account is None:
         raise SignInNeeded("Sign in with Google in Settings, then press Try again.")
     account.access.model = pw_transport.install(account.access.token_provider, model=model,
