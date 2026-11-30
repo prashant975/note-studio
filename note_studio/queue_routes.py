@@ -34,7 +34,8 @@ def lanes() -> list[dict]:
 def register(app, render, go):
     def context() -> dict:
         return {"lanes": lanes(), "hold": job_queue.held(), "hold_words": job_queue.hold_words(),
-                "finished": _with_runs(job_queue.finished()), "counts": job_queue.counts()}
+                "finished": _with_runs(job_queue.finished()), "counts": job_queue.counts(),
+                "at_once": job_queue.at_once(), "at_once_max": job_queue.AT_ONCE_MAX}
 
     @app.get("/queue")
     def queue_page(request: Request):
@@ -53,6 +54,13 @@ def register(app, render, go):
         if job_queue.remove(entry_id):
             return go("/queue", "Removed. Nothing was made or paid for.", "ok")
         return go("/queue", "That one has already started (or finished), so it stays.", "warn")
+
+    @app.post("/queue/at-once")
+    async def set_at_once(request: Request):
+        form = await request.form()
+        number = job_queue.set_at_once(form.get("at_once"))
+        words = "one at a time" if number == 1 else f"up to {number} at the same time"
+        return go("/queue", f"New notes are now made {words}.", "ok")
 
     @app.post("/queue/continue")
     def resume():
