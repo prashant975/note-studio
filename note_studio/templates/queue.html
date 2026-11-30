@@ -10,9 +10,20 @@
 <div class="page-head">
   <div class="grow">
     <h1>Smart Queue</h1>
-    <p class="sub">Everything you start waits here and runs by itself: notes and sheets side by side, each one at a time, in the order added.</p>
+    <p class="sub">Everything you start waits here and runs by itself, in the order added: new notes up to {{ at_once }} at the same time, sheet runs one at a time, the two side by side.</p>
   </div>
 </div>
+
+<form method="post" action="/queue/at-once" class="card at-once">
+  <div class="bd row gap-2">
+    <label class="grow" for="at-once"><strong>New notes made at the same time</strong>
+      <span class="hint">More at once finishes a batch sooner; each costs the same. Hand-drawn, B.Sc.-style and audio notes run side by side; UPSC, PW Books and Notes check still make one at a time.</span></label>
+    <select id="at-once" name="at_once">
+      {% for n in range(1, at_once_max + 1) %}<option value="{{ n }}" {% if n == at_once %}selected{% endif %}>{{ n }}{{ ' (one at a time)' if n == 1 else '' }}</option>{% endfor %}
+    </select>
+    <button class="btn sm" type="submit">Save</button>
+  </div>
+</form>
 
 {% if hold %}
 <div class="note warn hold-note">{{ ico.i('pause', 16, 'nico') }}<div class="ntext">

@@ -1,5 +1,36 @@
 # Note Studio — Handoff (newest first)
 
+## New notes made 3 at a time; audio lines spoken 4 at a time — 30 November 2026
+
+The user: "can we increase the notes making process by running multiple generation one at a time". They chose
+3 at a time, and the audio voice step faster too.
+- **Smart Queue (`job_queue.py`):**
+  - The Notes lane makes up to `at_once()` items at the same time: default 3 (`AT_ONCE_DEFAULT`), 1–5 chosen on the
+    Smart Queue page (`POST /queue/at-once`, setting `queue_notes_at_once`). Sheets stays one.
+  - `_group()`: engines inside NoteCraft (notesbot, typeset, audio; `"runs": "in_process"`) run side by side. Their
+    run state is per run: the shortnotes copy keeps task, cost, calls and exam profile in ContextVars, and typeset and
+    audio make a session per run.
+  - An engine that runs as its own program (upsc, pw_books), a Notes check and a practice set run one at a time each,
+    since the copy keeps its own files. A later item of another kind may start meanwhile.
+  - `STAGGER = 5` s between starts: a lost sign-in fails the first item and holds the queue before the next one starts
+    (the test `test_without_sign_in_the_run_says_what_to_do_and_the_queue_holds` caught that).
+  - Lane threads are a list per lane; the page and guide words changed; tour `2026-11-30-faster-notes`.
+- **Audio voice:**
+  - `voice._lines_at_once()` speaks a group's lines `LINE_WORKERS = 4` at a time, joined in the script's order. Parts
+    and fingerprints are unchanged, so earlier parts are still reused.
+  - `ai.Session.speech_line` gives up on a call after `SPEECH_WAIT = 60` s (`_within`, a daemon thread) and asks again,
+    as for a busy answer. A late call may still be billed by PW AI (about ₹0.3 a line); its answer is not used.
+  - `Session._paid` is under a lock.
+- **Tests:** `test_queue.py` +5 (3 at once in order, own-program engines one at a time, the stagger, real hand-drawn
+  runs side by side, the setting); `test_audio_notes.py` +2 (order kept with lines at once, a hung line asked again).
+  Full suite 503 passed, 19 skipped (before the last test was added), and the queue + audio files passed 3 times in a row.
+- **Not built, installed or committed.**
+- The user's first own audio note: run 19 (6 Hindi "निश्चित समाकलन" lectures, 30 Nov 13:37) stopped for the Google
+  sign-in. Their Try again, run 20, completed: 18 min 18 s of audio, ₹58.78, in 21.6 min (on 2026.11.27.3, lines one at a
+  time).
+- **Gates:** compare `after_install_20261127_3` → `after_faster_notes_20261130`: nothing lost, no original touched. New:
+  runs 19–20; changed: the database and the sheet token. Drift clean.
+
 ## Mac 2026.11.27.3 (No UPSC) built and installed: ZIP for Audio notes, no old versions kept — 27 November 2026 (20:32)
 
 The user: "build and install, then commit and push".

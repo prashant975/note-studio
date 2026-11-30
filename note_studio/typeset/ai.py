@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
@@ -24,6 +25,33 @@ BUSY = (408, 429, 500, 502, 503, 504)   # statuses worth asking again
 SIGN_IN_WORDS = {401: "The Google sign-in has expired. Sign in again in Settings, then press Try again.",
                  403: "This Google account is not on the PW list for this app. Ask the owner to add it."}
 BUDGET_WORDS = "The PW AI budget for this model is spent. Ask the administrator to renew it, then press Try again."
+SPEECH_WAIT = 60.0      # seconds for one spoken line (about 7 s usually); PW AI sometimes held one 5 min (27 Nov 2026)
+_PAID_LOCK = threading.Lock()         # lines spoken at the same time add to one session's cost
+
+
+def _within(call: Callable[[], dict], seconds: float) -> dict:
+    """call() in its own thread; TimeoutError when it has not answered in ``seconds``. The late call
+    is left to end by itself (pw_access gives up at 300 s); its answer, if any, is not used."""
+    import contextvars
+
+    box: dict = {}
+    done = threading.Event()
+    context = contextvars.copy_context()
+
+    def run():
+        try:
+            box["value"] = context.run(call)
+        except BaseException as exc:          # noqa: BLE001 - handed to the caller
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="pw-speech-line", daemon=True).start()
+    if not done.wait(seconds):
+        raise TimeoutError(f"PW AI did not answer in {int(seconds)} s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 
 class AIError(RuntimeError):
@@ -119,8 +147,9 @@ class Session:
     def _paid(self, payload: dict, kind: str, model: str) -> None:
         value = payload.get("cost_inr") if isinstance(payload, dict) else None
         cost = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else 0.0
-        self.cost = round(self.cost + cost, 4)
-        self.calls.append([kind, model, cost])
+        with _PAID_LOCK:
+            self.cost = round(self.cost + cost, 4)
+            self.calls.append([kind, model, cost])
         self.log(f"lecture: {kind} call - INR {cost:.2f}")
 
     def _refused(self, exc: BaseException) -> None:
@@ -239,7 +268,8 @@ class Session:
             input_unit="No. of pages", count=self.pages, task_id=self.task_id))
 
     def speech_line(self, kind: str, models: list[str], text: str, voice: str) -> tuple[bytes, str]:
-        """One line in one voice, through the proxy's own speech route."""
-        return self._spoken(kind, models, lambda pw, model: pw.gemini_tts(
+        """One line in one voice, through the proxy's own speech route. A call that has not
+        answered in SPEECH_WAIT seconds is asked again (as a busy one is)."""
+        return self._spoken(kind, models, lambda pw, model: _within(lambda: pw.gemini_tts(
             self.token_provider, text=text, voice=voice, model=model, filename=self.filename,
-            count=self.pages, task_id=self.task_id))
+            count=self.pages, task_id=self.task_id), SPEECH_WAIT))

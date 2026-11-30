@@ -70,7 +70,9 @@ GUIDES = {
         "title": "How the Smart Queue works",
         "steps": [
             "Everything you start waits here: lectures in the Notes lane, sheet runs in the Sheets lane.",
-            "Each lane makes one item at a time, in order; the two lanes work side by side.",
+            "Items start in the order added. New notes are made up to 3 at the same time (choose 1 to 5 at the top "
+            "of this page); UPSC, PW Books and Notes check still make one at a time. Sheet runs go one at a time, "
+            "and the two lanes work side by side.",
             "Remove takes out an item that has not started. Nothing was made or paid for it.",
             "After a Stop, a lost sign-in or a restart the queue holds: press Continue when you are ready.",
         ],

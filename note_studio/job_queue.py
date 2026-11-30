@@ -5,9 +5,12 @@ What waits is the request: its settings in the database and its files in
 removing it leaves nothing behind. When its turn comes, its launcher does what
 the page's own button does, and the run appears in Runs.
 
-- Two lanes, Notes (New notes) and Sheets (sheet automation). Each runs one
-  item at a time, in the order added; the two lanes run side by side (each
-  run has its own AI model, so they do not get in each other's way).
+- Two lanes, Notes (New notes) and Sheets (sheet automation), side by side.
+  Items start in the order added. Notes makes up to ``at_once()`` items at the
+  same time (3 unless changed on the Smart Queue page); Sheets one. An engine
+  that runs as its own program (UPSC, PW Books, Notes check) still makes one
+  item at a time, since its copy keeps its own files; the engines inside
+  NoteCraft (hand-drawn, typeset, audio) keep each run's state apart.
 - Stop on a sheet run, a lost sign-in, and a NoteCraft restart hold the queue:
   nothing new starts until the operator presses Continue. A failed item does
   not hold it; the line moves on.
@@ -39,6 +42,10 @@ HOLD_WORDS = {
 }
 PUMP_SECONDS = 2.0
 OPEN = ("waiting", "running")
+AT_ONCE_KEY = "queue_notes_at_once"
+AT_ONCE_DEFAULT = 3                    # the user's choice, 30 Nov 2026 (sheet runs already make 3 rows at once)
+AT_ONCE_MAX = 5
+STAGGER = 5.0          # seconds after one start before the next: a lost sign-in fails the first, holds the rest
 
 LAUNCHERS: dict = {}          # kind -> launch(entry) -> (state, note, run_id); set by the services
 _lock = threading.RLock()
@@ -47,6 +54,43 @@ _state: dict = {"pump": None, "lane_threads": {}, "wake": threading.Event()}
 
 def register(kind: str, launch) -> None:
     LAUNCHERS[kind] = launch
+
+
+def at_once(lane: str = "notes") -> int:
+    """How many items of a lane are made at the same time: Notes as set on the Smart Queue page, Sheets one."""
+    if lane != "notes":
+        return 1
+    try:
+        value = int(db.get_setting(AT_ONCE_KEY, str(AT_ONCE_DEFAULT)) or AT_ONCE_DEFAULT)
+    except (TypeError, ValueError):
+        value = AT_ONCE_DEFAULT
+    return max(1, min(AT_ONCE_MAX, value))
+
+
+def set_at_once(value) -> int:
+    try:
+        number = max(1, min(AT_ONCE_MAX, int(value)))
+    except (TypeError, ValueError):
+        number = AT_ONCE_DEFAULT
+    db.set_setting(AT_ONCE_KEY, number)
+    wake()
+    return number
+
+
+def _group(entry: dict) -> tuple[str, bool]:
+    """(group, may run beside its own kind). New notes go by engine: one inside NoteCraft may;
+    an engine that runs as its own program, a Notes check and a practice set do not."""
+    if entry.get("kind") != "new_notes":
+        return str(entry.get("kind")), False
+    from . import note_types
+
+    try:
+        note_type = json.loads(entry.get("payload_json") or "{}").get("note_type", "")
+    except ValueError:
+        note_type = ""
+    engine = (note_types.get(note_type) or {}).get("engine", "")
+    runs = note_types.registry().get("engines", {}).get(engine, {}).get("runs", "")
+    return engine or "unknown", runs == "in_process"
 
 
 # ---------------------------------------------------------------- folders
@@ -169,17 +213,23 @@ def _finish(entry_id: int, state: str, note: str = "", run_id: int | None = None
 
 # ------------------------------------------------------------------- pump
 def _claim(lane: str) -> dict | None:
-    """The lane's next item, marked running; None when the lane is busy, empty or held."""
+    """The lane's next item that may start, marked running; None when the lane is full, empty or held.
+    An item whose engine is already making one (and may not make two) waits; the next one may go."""
     with _lock:
         if held():
             return None
-        if db.query("SELECT id FROM job_queue WHERE lane=? AND state='running' LIMIT 1", (lane,)):
+        running = db.query("SELECT * FROM job_queue WHERE lane=? AND state='running'", (lane,))
+        if len(running) >= at_once(lane):
             return None
-        rows = db.query("SELECT * FROM job_queue WHERE lane=? AND state='waiting' ORDER BY id LIMIT 1", (lane,))
-        if not rows:
-            return None
-        db.execute("UPDATE job_queue SET state='running', started_at=? WHERE id=?", (time.time(), rows[0]["id"]))
-        return get(rows[0]["id"])
+        if running and time.time() - max(float(r["started_at"] or 0) for r in running) < STAGGER:
+            return None                                   # the last one started only just now
+        alone = {group for group, shared in map(_group, running) if not shared}
+        for row in db.query("SELECT * FROM job_queue WHERE lane=? AND state='waiting' ORDER BY id", (lane,)):
+            if _group(row)[0] in alone:
+                continue
+            db.execute("UPDATE job_queue SET state='running', started_at=? WHERE id=?", (time.time(), row["id"]))
+            return get(row["id"])
+        return None
 
 
 def _run(entry: dict) -> None:
@@ -201,17 +251,17 @@ def _run(entry: dict) -> None:
 
 
 def tick() -> None:
-    """Start the head of every free lane."""
+    """Fill every lane up to its number at once, in the order added."""
     for lane in LANES:
-        thread = _state["lane_threads"].get(lane)
-        if thread is not None and thread.is_alive():
-            continue
-        entry = _claim(lane)
-        if entry is None:
-            continue
-        thread = threading.Thread(target=_run, args=(entry,), name=f"queue-{lane}-{entry['id']}", daemon=True)
-        _state["lane_threads"][lane] = thread
-        thread.start()
+        threads = [t for t in _state["lane_threads"].get(lane, []) if t.is_alive()]
+        _state["lane_threads"][lane] = threads
+        while len(threads) < at_once(lane):
+            entry = _claim(lane)
+            if entry is None:
+                break
+            thread = threading.Thread(target=_run, args=(entry,), name=f"queue-{lane}-{entry['id']}", daemon=True)
+            threads.append(thread)
+            thread.start()
 
 
 def wake() -> None:
@@ -247,7 +297,7 @@ def wait_idle(timeout: float = 120) -> bool:
     """For tests: wait until nothing is running and nothing that may start is waiting."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        busy = any(t is not None and t.is_alive() for t in _state["lane_threads"].values())
+        busy = any(t.is_alive() for threads in _state["lane_threads"].values() for t in threads)
         startable = not held() and db.query("SELECT id FROM job_queue WHERE state IN ('waiting','running') LIMIT 1")
         if not busy and not startable:
             return True

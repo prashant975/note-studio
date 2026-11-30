@@ -32,6 +32,7 @@ PART_CHARS = 1800
 PART_LINES = 40
 PAUSE = 0.35                           # seconds between groups
 LINE_PAUSE = 0.15                      # between lines spoken one at a time
+LINE_WORKERS = 4                       # such lines asked at the same time (one by one took 37 min, 27 Nov 2026)
 DEFAULT_RATE = 24000
 MP3_KBPS = 96
 MP3_RATE = 44100                       # MPEG-1, as the team's reference episode: plays everywhere
@@ -226,6 +227,25 @@ def _save(store: Path, key: str, data: bytes, mime: str, route: str) -> None:
         {"identity": key, "file": name, "mime": mime, "route": route}, indent=1), encoding="utf-8")
 
 
+def _lines_at_once(speaker, group: list[dict], hosts: tuple[str, str], voices: tuple[str, str],
+                   models: list[str]) -> list[tuple[bytes, str]]:
+    """Each line of a group in its friend's voice, LINE_WORKERS at a time, in the script's order
+    ("voice line": calls the run's steps do not list one by one). The first failure is raised,
+    and the lines not yet asked are not asked."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=max(1, min(LINE_WORKERS, len(group))),
+                            thread_name_prefix="voice-line") as pool:
+        futures = [pool.submit(speaker.speech_line, "voice line", models, line_text(line, hosts, voices),
+                               voices[hosts.index(line["speaker"])]) for line in group]
+        try:
+            return [future.result() for future in futures]
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+
+
 def speak(session: Callable[[], object], lines: list[dict], hosts: tuple[str, str], voices: tuple[str, str],
           models: list[str], folder: Path, say: Callable[[str, int | None], None]) -> dict:
     """Speak the script into one audio file. ``session`` gives the PW AI session (made only
@@ -257,11 +277,7 @@ def speak(session: Callable[[], object], lines: list[dict], hosts: tuple[str, st
                 two_voices = problem.code != "unsupported"
                 say(f"Two voices in one call did not work ({problem}); speaking part {number} line by line", None)
         if data is None:
-            pieces = []
-            for line in group:                 # "voice line": calls the run's steps do not list one by one
-                spoken, kind = session().speech_line("voice line", models, line_text(line, hosts, voices),
-                                                     voices[hosts.index(line["speaker"])])
-                pieces.append(decode(spoken, kind))
+            pieces = [decode(*spoken) for spoken in _lines_at_once(session(), group, hosts, voices, models)]
             data, ext, _seconds = join(pieces, LINE_PAUSE)
             mime, route = ("audio/wav" if ext == "wav" else "audio/mpeg"), "line_by_line"
         clip = decode(data, mime)

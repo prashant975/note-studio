@@ -3,10 +3,13 @@ the notes) and its audio, spoken by PW AI's Gemini voices. PW AI is replaced by 
 and no program on the computer is used (the audio is joined in Python and written as MP3 by the bundled lameenc library)."""
 from __future__ import annotations
 
+import array
 import base64
 import hashlib
 import io
 import json
+import threading
+import time
 import wave
 from pathlib import Path
 from urllib.parse import unquote
@@ -370,11 +373,79 @@ def test_when_pw_ai_refuses_two_voices_each_line_is_spoken_in_its_friends_voice(
     lines = long_lines()
     done = voice.speak(lambda: session, lines, HOSTS, ("Puck", "Fenrir"), ["m"], tmp_path, lambda t, p=None: steps.append(t))
     assert len(session.native) == 1 and len(session.single) == len(lines)      # asked once, then line by line
-    assert [v for _t, v in session.single[:2]] == ["Puck", "Fenrir"] and done["route"] == "line_by_line"
+    asked = dict(session.single)                                             # text -> voice
+    first = next(t for t in asked if t.endswith(": " + lines[0]["text"]))   # lines go at once: found by text
+    second = next(t for t in asked if t.endswith(": " + lines[1]["text"]))
+    assert (asked[first], asked[second]) == ("Puck", "Fenrir") and done["route"] == "line_by_line"
     assert any("line by line" in s for s in steps) and done["ext"] == "mp3"
-    first, second = session.single[0][0], session.single[1][0]                # led by how to say it
-    assert first.startswith("Say this as Raju, a young Indian man") and first.endswith(": " + lines[0]["text"])
+    assert first.startswith("Say this as Raju, a young Indian man")          # led by how to say it
     assert second.startswith("Say this as Ram, a young Indian man") and "Hinglish" in second
+
+
+class OrderedSession(FakeSession):
+    """Lines answer out of order (the first slowest); each line's audio is its own number."""
+
+    def __init__(self):
+        super().__init__("unsupported")
+        self.lock, self.now, self.most = threading.Lock(), 0, 0
+
+    def speech_line(self, kind, models_, text, voice_name):
+        number = int(text.split("Line ", 1)[1].split(":", 1)[0])
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+            self.single.append((text, voice_name))
+        time.sleep(0.02 * (6 - number % 6))
+        with self.lock:
+            self.now -= 1
+        out = io.BytesIO()
+        with wave.open(out, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(RATE)
+            audio.writeframes(array.array("h", [number * 100] * 240).tobytes())
+        return out.getvalue(), "audio/wav"
+
+
+def test_lines_are_spoken_several_at_once_and_joined_in_the_scripts_order(tmp_path):
+    session, lines = OrderedSession(), long_lines()
+    done = voice.speak(lambda: session, lines, HOSTS, ("Puck", "Fenrir"), ["m"], tmp_path, lambda t, p=None: None)
+    assert done["route"] == "line_by_line" and len(session.single) == len(lines)
+    assert 1 < session.most <= voice.LINE_WORKERS                           # at once, never more than allowed
+    heard = []
+    for group in voice.parts(lines):                                         # each saved part, in order
+        key = voice.fingerprint(group, HOSTS, ("Puck", "Fenrir"))
+        clip = voice.decode((tmp_path / "audio_parts" / f"{key[:32]}.audio").read_bytes(), "audio/wav")
+        for value in array.array("h", clip.data):
+            if value and (not heard or heard[-1] != value):
+                heard.append(value)
+    assert heard == [n * 100 for n in range(1, len(lines) + 1)]
+
+
+def test_a_spoken_line_that_hangs_is_asked_again(monkeypatch):
+    from note_studio import engine_catalog
+    from note_studio.typeset import ai
+
+    engine_catalog.put_shortnotes_on_path()
+    import pw_access
+
+    calls = []
+
+    def tts(token_provider, *, text, voice, model, **kw):
+        calls.append(model)
+        if len(calls) == 1:
+            time.sleep(1.0)                                                  # PW AI holds the first call
+        return {"result": {"audio_base64": base64.b64encode(wav(0.05)).decode(), "content_type": "audio/wav"},
+                "cost_inr": 0.1}
+
+    monkeypatch.setattr(pw_access, "gemini_tts", tts)
+    monkeypatch.setattr(ai, "SPEECH_WAIT", 0.2)
+    monkeypatch.setattr(ai, "RETRY_PAUSE", 0.0)
+    session = ai.Session(lambda: "token", "task", "chapter", 1)
+    started = time.time()
+    data, mime = session.speech_line("voice line", ["m"], "Namaste", "Puck")
+    assert data[:4] == b"RIFF" and len(calls) == 2 and time.time() - started < 0.9
+    assert session.cost == pytest.approx(0.1) and len(session.calls) == 1   # only the answer that came is counted
 
 
 # ------------------------------------------------------------------ through the app

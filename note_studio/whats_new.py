@@ -26,6 +26,12 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-11-30-faster-notes", title="Notes made several at a time", steps=[
+        dict(title="Up to 3 at once", href="/queue", icon="layers",
+             text="The Smart Queue now makes up to 3 new notes at the same time, so a batch of lectures finishes about three times sooner. Each costs the same. Choose 1 to 5 at the top of the Smart Queue page."),
+        dict(title="Audio notes, faster voices", href="/audio", icon="message",
+             text="An audio note now speaks several lines of its script at once, and a PW AI call that hangs is asked again after a minute, so the audio is ready in minutes instead of half an hour."),
+    ]),
     dict(id="2026-11-27-audio-zip", title="Audio notes from a ZIP of lectures", steps=[
         dict(title="One ZIP for the chapter", href="/audio", icon="download",
              text="Make notes → Audio notes: drop one ZIP of the chapter's lecture PDFs instead of each PDF. The app opens it, takes the PDFs inside in lecture order and leaves other files out. The ZIP's name becomes the chapter name when you leave that empty."),
