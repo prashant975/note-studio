@@ -24,7 +24,15 @@ The user: "can we increase the notes making process by running multiple generati
 - **Tests:** `test_queue.py` +5 (3 at once in order, own-program engines one at a time, the stagger, real hand-drawn
   runs side by side, the setting); `test_audio_notes.py` +2 (order kept with lines at once, a hung line asked again).
   Full suite 503 passed, 19 skipped (before the last test was added), and the queue + audio files passed 3 times in a row.
-- **Not built, installed or committed.**
+- **Committed** `ab8e7aa` and pushed. Then **Mac 2026.11.30.1 (No UPSC) built and installed** (14:07), the same way as
+  2026.11.27.3:
+  - Build log `_build/build_macos_20261130_1.log`; nothing active in the app.
+  - Database and categories copied to `~/NoteStudio_backups/*-before-install-20261130-140652`.
+  - Quit by AppleScript, swapped by move, opened. It answered in 4 s as 2026.11.30.1, and the Smart Queue shows "up to
+    3 at the same time".
+  - The replaced app was deleted. Only `/Applications/NoteCraft.app`; `dist/` is empty.
+  - Gates `before_install_20261130_1` → `after_…`: nothing lost (only the database changed); drift clean.
+  - Not published to the team folder.
 - The user's first own audio note: run 19 (6 Hindi "निश्चित समाकलन" lectures, 30 Nov 13:37) stopped for the Google
   sign-in. Their Try again, run 20, completed: 18 min 18 s of audio, ₹58.78, in 21.6 min (on 2026.11.27.3, lines one at a
   time).
