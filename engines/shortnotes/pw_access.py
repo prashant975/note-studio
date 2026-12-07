@@ -32,13 +32,58 @@ import base64
 import copy
 import hashlib
 import os
+import random
 import re
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from http.cookiejar import DefaultCookiePolicy
 from typing import Any, Dict, List, Optional
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+
+# ---------------------------------------------------------------------------
+# One pooled connection set per process (from AI Copy Checker, measured
+# 2026-10-06: a laptop marking 75 copies at once opened hundreds of fresh
+# connections and hit 110 cut-short TLS handshakes and 104 resets; not one 429).
+# A connection that could not even be opened (DNS, refused, connect timeout)
+# never carried the request, so that is retried for every call, paid or not.
+# ---------------------------------------------------------------------------
+_POOL_CONNECTIONS = 64
+_CONNECT_RETRIES = 3
+_HTTP: Optional[requests.Session] = None
+_HTTP_LOCK = threading.Lock()
+
+
+def _http() -> requests.Session:
+    """This process's pooled session (a worker process makes its own)."""
+    global _HTTP
+    with _HTTP_LOCK:
+        if _HTTP is None:
+            s = requests.Session()
+            # Calls for different signed-in users share the pool, never cookies.
+            s.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+            adapter = HTTPAdapter(
+                pool_connections=4, pool_maxsize=_POOL_CONNECTIONS,
+                max_retries=Retry(total=_CONNECT_RETRIES, connect=_CONNECT_RETRIES,
+                                  read=0, status=0, other=0, redirect=0,
+                                  backoff_factor=0.5, raise_on_status=False))
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _HTTP = s
+        return _HTTP
+
+
+def _http_post(url: str, **kwargs):
+    return _http().post(url, **kwargs)
+
+
+def _http_put(url: str, **kwargs):
+    return _http().put(url, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -47,7 +92,7 @@ import requests
 APP_NAME = "Handwritten Notes Automation"
 # Which kit this file came from; UPDATE-YOUR-APP.md lists what changed. Keep
 # it as shipped - the only line an app edits is APP_NAME.
-KIT_VERSION = "2026-11-18"
+KIT_VERSION = "2026-11-27.1"
 
 PROXY_BASE_URL = os.environ.get(
     "PW_PROXY_BASE_URL", "https://pw-apps-proxy.vercel.app"
@@ -59,7 +104,48 @@ _LARGE_REQUEST_BYTES = 3_500_000
 
 
 class PWAccessError(Exception):
-    """Raised when a paid proxy/provider call fails."""
+    """Raised when a paid proxy/provider call fails.
+
+    status_code is the proxy's HTTP status (None when no reply came back), so an
+    app can tell "busy, try later" (429/529) from "budget used up" (422) from a
+    bad request (400). retry_after is the server's wait hint in seconds, if any.
+    """
+
+    def __init__(self, message: str, *, status_code: Optional[int] = None,
+                 retry_after: Optional[float] = None, provider: str = ""):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
+        self.provider = provider
+
+
+# Off by default: every helper returns the proxy's reply as is,
+# {"ok": ..., "request_id": ..., "result": <provider reply>, "usage": ..., ...},
+# which is what existing apps read. An app that wants only the provider's own
+# reply sets `pw_access.RETURN_PROVIDER_RESULT = True` once in its own code (do
+# not edit it here), or calls unwrap_result() on a reply.
+RETURN_PROVIDER_RESULT = False
+
+
+def unwrap_result(data):
+    """The provider's own reply from a proxy reply; anything else unchanged.
+
+    The wrapper is recognised by its own shape (a `result` object plus the
+    proxy's `request_id`/`ok`), never by guessing provider fields: guessing
+    once returned the wrapper silently and Mathpix replies read as "zero OCR
+    lines" for weeks (AI Copy Checker)."""
+    if (
+        isinstance(data, dict)
+        and isinstance(data.get("result"), (dict, list))
+        and ("request_id" in data or "ok" in data)
+    ):
+        return data["result"]
+    return data
+
+
+def _reply(r):
+    data = r.json()
+    return unwrap_result(data) if RETURN_PROVIDER_RESULT else data
 
 
 def new_task_id(prefix: str = "task") -> str:
@@ -98,8 +184,6 @@ def _session_key(google_token: str) -> str:
 
 def _auth_token(google_token, force_new: bool = False) -> str:
     """Return this user's cached 7-day proxy session pass, or mint one."""
-    import time
-
     g = _resolve_token(google_token)
     key = _session_key(g)
 
@@ -110,7 +194,7 @@ def _auth_token(google_token, force_new: bool = False) -> str:
                 return hit["token"]
 
     try:
-        r = requests.post(
+        r = _http_post(
             f"{PROXY_BASE_URL}/api/session",
             headers=_headers(g),
             json={},
@@ -135,22 +219,113 @@ def _auth_token(google_token, force_new: bool = False) -> str:
     return g
 
 
-def _post(path: str, google_token, payload: Dict[str, Any], timeout: int):
-    """POST to the proxy. On 401, mint a fresh proxy session pass once."""
-    r = requests.post(
+def session_pass_expiry(google_token) -> float:
+    """Mint (or reuse) this user's 7-day proxy pass and return when it expires,
+    in Unix seconds; 0.0 when the proxy issued none (the Google token is then
+    the only credential and lasts its usual hour). Lets an app's own sign-in
+    session last as long as the pass does."""
+    g = _resolve_token(google_token)
+    _auth_token(g)
+    with _sessions_lock:
+        return float((_sessions.get(_session_key(g)) or {}).get("expiry") or 0.0)
+
+
+# Optional retries (from AI Copy Checker). OFF unless the app switches them on
+# in its own code - each app decides what suits it:
+#
+#   pw_access.CAPACITY_RETRIES = 4   # retry "busy" replies up to 4 times
+#   pw_access.MATHPIX_NETWORK_RETRY = True
+#
+# CAPACITY_RETRIES: a paid call answered 429 (rate limited; the proxy has
+# already tried its own retries) or 529 (model overloaded) was REJECTED before
+# anything ran, so retrying it can never bill twice. Waits are jittered and
+# honour Retry-After. A used-up key budget comes back as 422: never retried.
+#
+# MATHPIX_NETWORK_RETRY: a dropped connection or timeout is billing-ambiguous
+# (the page may already have been read), so a retry can occasionally bill one
+# Mathpix page twice - a few paise. Worth it where losing a page loses the job.
+#
+# A 5xx, timeout or dropped connection on any other paid call is never retried.
+CAPACITY_RETRIES = 0
+MATHPIX_NETWORK_RETRY = False
+
+_CAPACITY_STATUSES = frozenset((429, 529))
+_RETRY_ATTEMPTS = 5     # storage uploads (never billed) and opted-in network retries
+_RETRY_BACKOFF_SECONDS = 1.5
+_CAPACITY_BACKOFF_SECONDS = 5.0
+_MAX_BACKOFF_SECONDS = 60.0
+
+
+def _retry_after(r) -> Optional[float]:
+    """The server's own instruction on when to come back, when it gives one."""
+    try:
+        value = float((getattr(r, "headers", None) or {}).get("Retry-After", ""))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return max(0.0, min(value, _MAX_BACKOFF_SECONDS))
+
+
+def _backoff_seconds(r, attempt: int) -> float:
+    """Wait before the next attempt: the server's Retry-After if given, else
+    exponential with jitter, so pages fired together do not all retry at the
+    same instant and collide again (how a rate limit becomes a rate-limit loop)."""
+    told = _retry_after(r)
+    if told is not None:
+        return told
+    base = (_CAPACITY_BACKOFF_SECONDS if getattr(r, "status_code", None) in _CAPACITY_STATUSES
+            else _RETRY_BACKOFF_SECONDS)
+    # Clamp after jittering, so the +25% cannot push past the maximum.
+    return min(base * (2 ** attempt) * (0.75 + random.random() * 0.5), _MAX_BACKOFF_SECONDS)
+
+
+def _post_once(path: str, google_token, payload: Dict[str, Any], timeout: int,
+               force_new: bool = False):
+    return _http_post(
         f"{PROXY_BASE_URL}{path}",
-        headers=_headers(_auth_token(google_token)),
+        headers=_headers(_auth_token(google_token, force_new=force_new)),
         json=payload,
         timeout=timeout,
     )
-    if r.status_code == 401:
-        r = requests.post(
-            f"{PROXY_BASE_URL}{path}",
-            headers=_headers(_auth_token(google_token, force_new=True)),
-            json=payload,
-            timeout=timeout,
-        )
-    return r
+
+
+def _post(path: str, google_token, payload: Dict[str, Any], timeout: int,
+          retry_network: bool = False):
+    """POST to the proxy. On 401, mint a fresh proxy session pass once.
+    Retries 429/529 only up to CAPACITY_RETRIES times (0 = never), and a dropped
+    connection or timeout only when retry_network=True (see above)."""
+    # Every call says which kit sent it, so the dashboard can show which apps
+    # still run an old copy. A body field, not a header (headers need CORS).
+    if isinstance(payload, dict) and "pw_kit" not in payload:
+        payload = {**payload, "pw_kit": f"py/{KIT_VERSION}"}
+    capacity_left = max(0, int(CAPACITY_RETRIES or 0))
+    network_left = _RETRY_ATTEMPTS - 1 if retry_network else 0
+    attempt = 0
+    while True:
+        try:
+            r = _post_once(path, google_token, payload, timeout)
+            if r.status_code == 401:
+                r = _post_once(path, google_token, payload, timeout, force_new=True)
+        except (requests.exceptions.Timeout,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.ChunkedEncodingError) as exc:
+            if network_left <= 0:
+                raise
+            network_left -= 1
+            wait = min(_RETRY_BACKOFF_SECONDS * (2 ** attempt) * (0.75 + random.random() * 0.5),
+                       _MAX_BACKOFF_SECONDS)
+            print(f"[pw_access] {path}: {type(exc).__name__}, retrying in {wait:.0f}s", flush=True)
+            time.sleep(wait)
+            attempt += 1
+            continue
+        if r.status_code not in _CAPACITY_STATUSES or capacity_left <= 0:
+            return r
+        capacity_left -= 1
+        wait = _backoff_seconds(r, attempt)
+        what = "the model is overloaded" if r.status_code == 529 else "rate limited"
+        print(f"[pw_access] {path}: {what}, waiting {wait:.0f}s then retrying "
+              f"({capacity_left} retries left)", flush=True)
+        time.sleep(wait)
+        attempt += 1
 
 
 def check_allowed(google_token, app: str = APP_NAME) -> bool:
@@ -160,17 +335,32 @@ def check_allowed(google_token, app: str = APP_NAME) -> bool:
 
 def check_allowed_status(google_token, app: str = APP_NAME) -> str:
     """Return one of: allowed, denied, error."""
+    return check_allowed_diagnostic(google_token, app)[0]
+
+
+def check_allowed_diagnostic(google_token, app: str = APP_NAME) -> tuple:
+    """Return (decision, reason) - decision is allowed, denied or error; reason
+    says why (missing_token, not_allowlisted, credential_rejected,
+    proxy_unavailable, proxy_unreachable, ...), so a sign-in screen can tell an
+    expired Google sign-in from "not on the list". Still fails closed."""
     if not google_token:
-        return "denied"
+        return "denied", "missing_token"
     try:
         r = _post("/api/allowlist", google_token, {"app": app}, _TIMEOUT)
         if r.status_code == 200:
-            return "allowed" if bool(r.json().get("allowed")) else "denied"
+            return ("allowed", "allowed") if bool(r.json().get("allowed")) else (
+                "denied", "not_allowlisted")
         if r.status_code == 403:
-            return "denied"
-        return "error"
+            return "denied", "not_allowlisted"
+        if r.status_code == 401:
+            return "error", "credential_rejected"
+        if 500 <= r.status_code <= 599:
+            return "error", "proxy_unavailable"
+        return "error", f"proxy_http_{int(r.status_code)}"
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        return "error", "proxy_unreachable"
     except Exception:
-        return "error"
+        return "error", "proxy_error"
 
 
 def log_usage(
@@ -270,8 +460,27 @@ def _apply_task_context(payload: Dict[str, Any], session=None, task_id: str = ""
 
 
 def _raise_proxy_error(name: str, r) -> None:
-    if r.status_code != 200:
-        raise PWAccessError(f"{name} proxy error {r.status_code}: {r.text[:300]}")
+    if r.status_code == 200:
+        return
+    # Still busy after the app's own chosen retries: say so in words a user can
+    # act on. With retries off the message stays exactly as it always was.
+    if r.status_code in _CAPACITY_STATUSES and int(CAPACITY_RETRIES or 0) > 0:
+        what = "is busy right now" if r.status_code == 529 else "is rate limiting us"
+        raise PWAccessError(
+            f"The {name} model {what} and did not recover after {int(CAPACITY_RETRIES) + 1} "
+            f"attempts. Nothing is wrong with the input - try again in a few minutes.",
+            status_code=r.status_code, retry_after=_retry_after(r), provider=name)
+    raise PWAccessError(f"{name} proxy error {r.status_code}: {r.text[:300]}",
+                        status_code=r.status_code, provider=name)
+
+
+class _BlobUnavailable(Exception):
+    """Blob storage answered 5xx: nothing ran and nothing was billed, so retry."""
+
+
+# AI Copy Checker, 2026-10-06: "Blob service is currently unavailable" failed a
+# copy outright - on the biggest answer books, the only ones that need this path.
+_BLOB_RETRY_STATUSES = frozenset((500, 502, 503, 504))
 
 
 def _upload_large_json(google_token, app: str, request: dict, provider_name: str) -> str:
@@ -281,19 +490,45 @@ def _upload_large_json(google_token, app: str, request: dict, provider_name: str
     if len(request_bytes) <= _LARGE_REQUEST_BYTES:
         return ""
 
-    up = _post("/api/gemini/upload-url", google_token, {"app": app}, _TIMEOUT)
-    if up.status_code != 200:
-        raise PWAccessError(f"{provider_name} upload-url error {up.status_code}: {up.text[:300]}")
-
-    pr = requests.put(
-        up.json()["upload_url"],
-        data=request_bytes,
-        headers={"Content-Type": "application/json"},
-        timeout=_AI_TIMEOUT,
-    )
-    if pr.status_code != 200:
-        raise PWAccessError(f"{provider_name} upload error {pr.status_code}: {pr.text[:300]}")
-    return pr.json().get("url", "")
+    # Parking the request in storage is not the provider call: nothing has run
+    # and nothing is billed until the request that points at it is sent, so a
+    # failure here is free to replay.
+    last_exc = None
+    for attempt in range(_RETRY_ATTEMPTS):
+        try:
+            up = _post("/api/gemini/upload-url", google_token, {"app": app}, _TIMEOUT,
+                       retry_network=True)
+            if up.status_code in _BLOB_RETRY_STATUSES:
+                raise _BlobUnavailable(f"{provider_name} upload-url error {up.status_code}: {up.text[:300]}")
+            if up.status_code != 200:
+                raise PWAccessError(f"{provider_name} upload-url error {up.status_code}: {up.text[:300]}",
+                                    status_code=up.status_code, provider=provider_name)
+            pr = _http_put(
+                up.json()["upload_url"],
+                data=request_bytes,
+                headers={"Content-Type": "application/json"},
+                timeout=_AI_TIMEOUT,
+            )
+            if pr.status_code in _BLOB_RETRY_STATUSES:
+                raise _BlobUnavailable(f"{provider_name} upload error {pr.status_code}: {pr.text[:300]}")
+            if pr.status_code != 200:
+                raise PWAccessError(f"{provider_name} upload error {pr.status_code}: {pr.text[:300]}",
+                                    status_code=pr.status_code, provider=provider_name)
+            return pr.json().get("url", "")
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+                _BlobUnavailable) as exc:
+            last_exc = exc
+            if attempt >= _RETRY_ATTEMPTS - 1:
+                break
+            wait = min(_RETRY_BACKOFF_SECONDS * (2 ** attempt) * (0.75 + random.random() * 0.5),
+                       _MAX_BACKOFF_SECONDS)
+            print(f"[pw_access] {provider_name} request upload dropped ({type(exc).__name__}); "
+                  f"retrying in {wait:.0f}s ({attempt + 1}/{_RETRY_ATTEMPTS - 1})", flush=True)
+            time.sleep(wait)
+    raise PWAccessError(f"{provider_name} request upload failed after {_RETRY_ATTEMPTS} "
+                        f"attempts: {last_exc}", provider=provider_name)
 
 
 # ---------------------------------------------------------------------------
@@ -341,10 +576,49 @@ def _offload_note(msg: str) -> None:
         pass
 
 
-def _upload_to_storage(google_token, app: str, raw: bytes, content_type: str) -> str:
+# Same bytes again (the same video in two calls of one question): reuse the
+# earlier upload instead of sending the file again. That saves the upload and
+# gives the provider the same gs:// link every time, which its cache needs.
+# Files delete themselves after 7 days, so a link is reused for 24 hours only.
+_UPLOAD_REUSE_SECONDS = 24 * 3600
+_UPLOAD_REUSE_MAX = 2000
+_recent_uploads: Dict[tuple, tuple] = {}
+_recent_uploads_lock = threading.Lock()
+
+
+def _upload_key(app: str, raw: bytes, content_type: str) -> tuple:
+    return (app, content_type, hashlib.sha256(raw).hexdigest())
+
+
+def _reusable_upload(key: tuple) -> str:
+    """The gs:// link of an earlier upload of the same bytes, or ''."""
+    with _recent_uploads_lock:
+        hit = _recent_uploads.get(key)
+        if hit and time.time() - hit[1] < _UPLOAD_REUSE_SECONDS:
+            return hit[0]
+        if hit:
+            _recent_uploads.pop(key, None)
+    return ""
+
+
+def _remember_upload(key: tuple, gs_uri: str) -> None:
+    with _recent_uploads_lock:
+        _recent_uploads.pop(key, None)
+        _recent_uploads[key] = (gs_uri, time.time())   # time of the UPLOAD
+        while len(_recent_uploads) > _UPLOAD_REUSE_MAX:
+            _recent_uploads.pop(next(iter(_recent_uploads)))   # oldest first
+
+
+def _upload_to_storage(google_token, app: str, raw: bytes, content_type: str,
+                       key: Optional[tuple] = None) -> str:
     """Upload one file straight to Google storage and return its gs:// link,
-    or '' when the proxy has no storage route (older proxy) or it fails."""
+    or '' when the proxy has no storage route (older proxy) or it fails.
+    The same bytes uploaded in the last 24 hours get the earlier link back."""
     global _storage_route_missing
+    key = key or _upload_key(app, raw, content_type)
+    earlier = _reusable_upload(key)
+    if earlier:
+        return earlier
     if _storage_route_missing:
         return ""
     up = _post("/api/files/upload-url", google_token,
@@ -358,11 +632,12 @@ def _upload_to_storage(google_token, app: str, raw: bytes, content_type: str) ->
     gs_uri = info.get("gs_uri") or ""
     if not gs_uri:
         return ""
-    pr = requests.put(info["upload_url"], data=raw,
+    pr = _http_put(info["upload_url"], data=raw,
                       headers={"Content-Type": content_type}, timeout=_AI_TIMEOUT)
     if pr.status_code not in (200, 201):
         _offload_note(f"storage upload failed {pr.status_code}: {pr.text[:120]}")
         return ""
+    _remember_upload(key, gs_uri)
     return gs_uri
 
 
@@ -377,7 +652,7 @@ def _upload_media(google_token, app: str, raw: bytes, content_type: str) -> str:
     pathname = info.get("pathname") or ""
     if not pathname:
         return ""      # proxy predates media offload — caller keeps the inline path
-    pr = requests.put(info["upload_url"], data=raw,
+    pr = _http_put(info["upload_url"], data=raw,
                       headers={"Content-Type": content_type}, timeout=_AI_TIMEOUT)
     if pr.status_code != 200:
         raise PWAccessError(f"media upload failed {pr.status_code}: {pr.text[:200]}")
@@ -417,10 +692,15 @@ def _offload(google_token, app: str, found: list, label: str, blob_fallback: boo
                       f"{len(cands)} parts to bound latency")
         cands = cands[:_MEDIA_OFFLOAD_MAX_PARTS]
 
+    reused = []
+
     def store(item):
         raw, mime, _ = item
         try:
-            gs_uri = _upload_to_storage(google_token, app, raw, mime)
+            key = _upload_key(app, raw, mime)
+            if _reusable_upload(key):
+                reused.append(1)
+            gs_uri = _upload_to_storage(google_token, app, raw, mime, key=key)
             if gs_uri:
                 return {"gs_uri": gs_uri, "mime_type": mime}
             if blob_fallback and mime in _OFFLOADABLE:
@@ -439,7 +719,8 @@ def _offload(google_token, app: str, found: list, label: str, blob_fallback: boo
     if moved:
         kb = sum(len(item[0]) for item, _ in moved) // 1024
         where = "Google storage" if "gs_uri" in moved[0][1] else "the proxy store"
-        _offload_note(f"{label}: offloaded {len(moved)} part(s), {kb} KB now read from {where}")
+        again = f" ({len(reused)} reused an earlier upload)" if reused else ""
+        _offload_note(f"{label}: offloaded {len(moved)} part(s), {kb} KB now read from {where}{again}")
     else:
         _offload_note(f"{label}: nothing offloaded (older proxy or upload failed); "
                       "sending inline as before")
@@ -572,7 +853,7 @@ def gemini_generate(
 
     r = _post("/api/gemini/generate", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gemini", r)
-    return r.json()
+    return _reply(r)
 
 
 def mathpix_ocr(
@@ -586,7 +867,11 @@ def mathpix_ocr(
     app: str = APP_NAME,
     session: UsageSession = None,
 ) -> dict:
-    """Call Mathpix OCR through the proxy."""
+    """Call Mathpix OCR through the proxy.
+
+    A big inline image (data: URI, 300 KB or more) is uploaded to Google
+    storage first and sent as a link, so its bytes never pass through Vercel.
+    Nothing changes for the app."""
     payload = {
         "app": app,
         "request": request,
@@ -595,9 +880,56 @@ def mathpix_ocr(
         "video_duration": video_duration,
     }
     _apply_task_context(payload, session, task_id)
-    r = _post("/api/mathpix/ocr", google_token, payload, _AI_TIMEOUT)
+    sent = _offload_mathpix_src(google_token, app, request)
+    if sent is not request:
+        r = _post("/api/mathpix/ocr", google_token, {**payload, "request": sent}, _AI_TIMEOUT, retry_network=MATHPIX_NETWORK_RETRY)
+        if _mathpix_needs_inline_retry(r):
+            # Older proxy: it passed the storage link to Mathpix unread. Send
+            # the image inline exactly as before.
+            _offload_note("mathpix: proxy cannot read storage yet, sent inline")
+            r = _post("/api/mathpix/ocr", google_token, payload, _AI_TIMEOUT, retry_network=MATHPIX_NETWORK_RETRY)
+    else:
+        r = _post("/api/mathpix/ocr", google_token, payload, _AI_TIMEOUT, retry_network=MATHPIX_NETWORK_RETRY)
     _raise_proxy_error("mathpix", r)
-    return r.json()
+    return _reply(r)
+
+
+_MATHPIX_IMAGE = re.compile(r"^data:(image/(?:png|jpeg|gif|webp));base64,(.*)$", re.S)
+
+
+def _offload_mathpix_src(google_token, app: str, request: dict) -> dict:
+    """Return the request with a big data: URI `src` swapped for a gs:// link,
+    or the same object unchanged (small image, URL src, or upload failed)."""
+    try:
+        src = request.get("src") if isinstance(request, dict) else None
+        m = _MATHPIX_IMAGE.match(src) if isinstance(src, str) else None
+        if not m:
+            return request
+        # base64 is 4/3 of the bytes; skip decoding small images entirely.
+        if len(m.group(2)) * 3 // 4 < _MEDIA_OFFLOAD_MIN_TOTAL:
+            return request
+        raw = base64.b64decode(m.group(2))
+        gs_uri = _upload_to_storage(google_token, app, raw, m.group(1))
+        if not gs_uri:
+            return request
+        _offload_note(f"mathpix: 1 image ({len(raw) // 1024} KB) sent via storage")
+        return {**request, "src": gs_uri}
+    except Exception as e:
+        _offload_note(f"mathpix: kept inline ({type(e).__name__})")
+        return request
+
+
+def _mathpix_needs_inline_retry(r) -> bool:
+    """True when the proxy did not read the storage link itself (older proxy)
+    and the call failed or Mathpix could not fetch the image."""
+    try:
+        data = r.json()
+    except Exception:
+        return r.status_code != 200
+    if not isinstance(data, dict) or data.get("src_from_storage"):
+        return False
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    return r.status_code != 200 or bool(result.get("error"))
 
 
 def sarvam_tts(
@@ -622,7 +954,7 @@ def sarvam_tts(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/sarvam/tts", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("sarvam", r)
-    return r.json()
+    return _reply(r)
 
 
 def sarvam_chat(
@@ -670,7 +1002,7 @@ def sarvam_chat(
 
     r = _post("/api/sarvam/chat", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("sarvam", r)
-    return r.json()
+    return _reply(r)
 
 
 def elevenlabs_tts(
@@ -699,7 +1031,7 @@ def elevenlabs_tts(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/elevenlabs/tts", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("elevenlabs", r)
-    return r.json()
+    return _reply(r)
 
 
 _AUDIO_MIME_BY_EXT = {
@@ -840,7 +1172,7 @@ def elevenlabs_similar_voices(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/elevenlabs/similar-voices", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("elevenlabs", r)
-    return r.json()
+    return _reply(r)
 
 
 def elevenlabs_add_voice(
@@ -891,7 +1223,7 @@ def elevenlabs_add_voice(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/elevenlabs/voices/add", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("elevenlabs", r)
-    return r.json()
+    return _reply(r)
 
 
 def claude_generate(
@@ -929,7 +1261,7 @@ def claude_generate(
 
     r = _post("/api/claude/generate", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("claude", r)
-    return r.json()
+    return _reply(r)
 
 
 def gemini_tts(
@@ -958,7 +1290,7 @@ def gemini_tts(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/gemini/tts", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gemini tts", r)
-    return r.json()
+    return _reply(r)
 
 
 def gemini_image(
@@ -985,7 +1317,7 @@ def gemini_image(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/gemini/image", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gemini image", r)
-    return r.json()
+    return _reply(r)
 
 
 def gpt_generate(
@@ -1030,7 +1362,7 @@ def gpt_generate(
 
     r = _post("/api/gpt/generate", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gpt", r)
-    return r.json()
+    return _reply(r)
 
 
 def gpt_tts(
@@ -1066,7 +1398,7 @@ def gpt_tts(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/gpt/tts", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gpt tts", r)
-    return r.json()
+    return _reply(r)
 
 
 def gpt_image(
@@ -1101,7 +1433,7 @@ def gpt_image(
     _apply_task_context(payload, session, task_id)
     r = _post("/api/gpt/image", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gpt image", r)
-    return r.json()
+    return _reply(r)
 
 
 def gemini_native(
@@ -1146,4 +1478,4 @@ def gemini_native(
 
     r = _post("/api/gemini/native", google_token, payload, _AI_TIMEOUT)
     _raise_proxy_error("gemini native", r)
-    return r.json()
+    return _reply(r)
