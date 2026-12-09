@@ -1,10 +1,17 @@
 """Contract tests: repo-root pw_access.py vs the pristine pw-app-kit template.
 
-The root client intentionally diverges from the kit template (APP_NAME, thread
-locks, call-time proxy URL, richer 401 handling — see the KIT SYNC NOTE in
-pw_access.py). These tests make sure those divergences never silently drop a
-capability the kit guarantees, so a future `pw-app-kit.zip` sync is a safe diff
-rather than a gamble.
+Since 19 November 2026 the root client IS the shipped pw-app-kit 2026-11-18,
+with only APP_NAME set (the owner's decision). The earlier root client's own
+divergences (a lock around minting, a call-time proxy URL, an 'expired' status,
+PWAccessError.status_code, a force-aware token refresh, per-call timeout=) are
+gone. These tests pin what this app relies on in the new kit, and the app's own
+adaptations (ai_client.kit_call for its timeouts, passes kept per Google token),
+so the next `pw-app-kit.zip` sync is a safe diff rather than a gamble.
+
+Since 7 December 2026 the root client is pw-app-kit 2026-12-04 (kit file
+2026-11-27.1). It keeps the same passes and gate, but every request goes
+through one pooled session (_http_post), so the tests fake that step: a fake
+requests.post would no longer catch the call, and the test would reach the proxy.
 
 Runs standalone (python tests/test_pw_kit_contract.py) or under pytest. Offline:
 nothing here touches the network.
@@ -129,11 +136,59 @@ def test_every_app_call_site_matches_the_real_signature():
     print(f"PASS: all {checked} pw_access call sites match the live signatures")
 
 
-def test_gemini_generate_still_accepts_a_timeout():
-    """Explicit guard for the parameter a sync actually dropped."""
-    inspect.signature(pw_access.gemini_generate).bind(
-        "token", model="gemini-3.5-flash", request={}, timeout=5)
-    print("PASS: gemini_generate still accepts timeout=")
+def _clear_passes():
+    with pw_access._sessions_lock:
+        pw_access._sessions.clear()
+
+
+def test_the_apps_timeout_still_reaches_http():
+    """The 2026-11-18 kit's gemini_generate takes no timeout= (an earlier sync that
+    dropped it made every call raise TypeError). ai_client.kit_call must still
+    carry the app's own limit to the HTTP request, and leave the kit's default
+    when the app sets none."""
+    from src.ai_client import kit_call
+
+    seen = []
+    original = pw_access._post
+
+    def fake_post(path, google_token, payload, timeout):
+        seen.append((path, timeout))
+        return _FakeResponse(200, {"candidates": []})
+
+    pw_access._post = fake_post
+    try:
+        kit_call(pw_access.gemini_generate, "tok", model="gemini-3.5-flash", request={}, timeout=5)
+        kit_call(pw_access.gemini_generate, "tok", model="gemini-3.5-flash", request={})
+    finally:
+        pw_access._post = original
+    assert seen == [("/api/gemini/generate", 5), ("/api/gemini/generate", pw_access._AI_TIMEOUT)], seen
+    print("PASS: the app's timeout reaches HTTP through kit_call")
+
+
+def test_the_timeout_wrapper_passes_the_kits_other_arguments_on():
+    """The 2026-12-04 kit also calls _post(..., retry_network=...) (Mathpix, big
+    uploads). Once kit_call has wrapped _post, such a call must reach the kit
+    with that argument, inside kit_call and after it, not raise TypeError."""
+    from src.ai_client import kit_call
+
+    seen = []
+    original = pw_access._post
+
+    def fake_post(path, google_token, payload, timeout, retry_network=False):
+        seen.append((path, timeout, retry_network))
+        return _FakeResponse(200, {"ok": True, "result": {"text": ""}})
+
+    pw_access._post = fake_post
+    try:
+        kit_call(pw_access.mathpix_ocr, "tok", request={"src": "https://example.invalid/p.png"}, timeout=7)
+        pw_access.mathpix_ocr("tok", request={"src": "https://example.invalid/p.png"})
+        pw_access._post("/api/gemini/upload-url", "tok", {"app": "x"}, pw_access._TIMEOUT, retry_network=True)
+    finally:
+        pw_access._post = original
+    retry = pw_access.MATHPIX_NETWORK_RETRY
+    assert seen == [("/api/mathpix/ocr", 7, retry), ("/api/mathpix/ocr", pw_access._AI_TIMEOUT, retry),
+                    ("/api/gemini/upload-url", pw_access._TIMEOUT, True)], seen
+    print("PASS: the timeout wrapper passes the kit's other _post arguments on")
 
 
 def test_app_name_is_this_app_not_the_template_placeholder():
@@ -158,26 +213,40 @@ def test_kit_style_zero_arg_provider_is_accepted():
         return "kit-token"
 
     assert pw_access._resolve_token(kit_provider) == "kit-token"
-    # force=True must still work against a provider that takes no arguments.
-    assert pw_access._resolve_token(kit_provider, force=True) == "kit-token"
-    assert calls["n"] >= 2
-    print("PASS: a kit-style zero-arg token provider works, including force=True")
+    # The provider is asked again on every call, so it can hand out a renewed token.
+    assert pw_access._resolve_token(kit_provider) == "kit-token"
+    assert calls["n"] == 2
+    print("PASS: a kit-style zero-arg token provider works and is asked on every call")
 
 
-def test_force_aware_provider_gets_a_genuinely_fresh_token():
-    def provider(force=False):
-        return "fresh-token" if force else "cached-token"
+def test_a_401_mints_a_fresh_pass_and_retries_exactly_once():
+    """The 2026-11-18 kit has no force-aware provider refresh: on a 401 it mints a
+    fresh session pass from the provider's current Google token and retries once."""
+    _clear_passes()
+    passes = iter(["pass-1", "pass-2"])
+    used = []
+    original = pw_access._http_post
 
-    assert pw_access._resolve_token(provider) == "cached-token"
-    assert pw_access._resolve_token(provider, force=True) == "fresh-token", (
-        "force=True must bypass the provider's cache — this is what makes the "
-        "single post-401 retry meaningful")
-    print("PASS: a force-aware provider returns a genuinely fresh token on retry")
+    def fake_post(url, headers=None, json=None, timeout=None, **kw):
+        if url.endswith("/api/session"):
+            return _FakeResponse(200, {"session_token": next(passes), "expires_at_ms": 4102444800000})
+        token = headers["Authorization"].split(" ", 1)[1]
+        used.append(token)
+        return _FakeResponse(401, {}) if token == "pass-1" else _FakeResponse(200, {"allowed": True})
+
+    pw_access._http_post = fake_post
+    try:
+        assert pw_access.check_allowed_status(lambda: "google-token") == "allowed"
+    finally:
+        pw_access._http_post = original
+        _clear_passes()
+    assert used == ["pass-1", "pass-2"], used
+    print("PASS: a 401 mints one fresh pass and retries exactly once")
 
 
 def test_plain_string_token_still_works():
     """Backwards compatibility: the kit still allows a raw string."""
-    assert pw_access._resolve_token("  raw-token  ") == "raw-token"
+    assert pw_access._resolve_token("raw-token") == "raw-token"
     assert pw_access._resolve_token("") == ""
     print("PASS: plain string tokens still work (kit backwards compatibility)")
 
@@ -196,29 +265,31 @@ def test_pw_auth_provider_satisfies_the_kit_zero_arg_contract():
 
 
 def test_broken_provider_fails_closed_instead_of_crashing():
-    def exploding(force=False):
+    """The gate must answer, not crash, when the token provider itself fails."""
+    def exploding():
         raise RuntimeError("oauth backend down")
 
-    assert pw_access._resolve_token(exploding) == "", (
-        "a failing provider must yield an empty token (deny), not propagate")
+    assert pw_access.check_allowed_status(exploding) == "error"
+    assert pw_access.check_allowed(exploding) is False, (
+        "a failing provider must close the gate (deny), not let a run start")
     print("PASS: a broken token provider fails closed instead of crashing the run")
 
 
 # ---------------------------------------------------------------------------
-# Divergences the app depends on — each must actually be present.
+# What the app depends on in the 2026-11-18 kit.
 # ---------------------------------------------------------------------------
-def test_session_minting_is_thread_safe():
-    """The pipeline fans chunk calls across a ThreadPoolExecutor, so a cold
-    start has every thread reach _auth_token at once. Only ONE should mint a
-    pass; the rest must reuse it rather than each POST /api/session."""
-    assert "_session_lock" in inspect.getsource(pw_access._auth_token), (
-        "session minting lost its lock — a cold start will mint one pass per thread")
-
+def test_concurrent_session_minting_is_safe():
+    """The pipeline fans chunk calls across a ThreadPoolExecutor, so a cold start
+    has every thread reach _auth_token at once. The 2026-11-18 kit guards its
+    pass cache with _sessions_lock but does not serialise minting, so a cold
+    start may mint more than one pass (each a valid 7-day pass). Every thread
+    must still get a pass, and the cache must hold one entry for the token."""
     import threading
     import time
 
     mints = {"n": 0}
-    original = pw_access.requests.post
+    results = []
+    original = pw_access._http_post
 
     def slow_mint(url, **kw):
         assert url.endswith("/api/session"), url
@@ -227,21 +298,23 @@ def test_session_minting_is_thread_safe():
         return _FakeResponse(200, {"session_token": "pass-1",
                                    "expires_at_ms": (time.time() + 7 * 86400) * 1000})
 
-    pw_access._invalidate_session()
-    pw_access.requests.post = slow_mint
+    _clear_passes()
+    pw_access._http_post = slow_mint
     try:
-        threads = [threading.Thread(target=lambda: pw_access._auth_token("tok"))
+        threads = [threading.Thread(target=lambda: results.append(pw_access._auth_token("tok")))
                    for _ in range(8)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+        assert len(pw_access._sessions) == 1, pw_access._sessions
     finally:
-        pw_access.requests.post = original
-        pw_access._invalidate_session()
+        pw_access._http_post = original
+        _clear_passes()
 
-    assert mints["n"] == 1, f"8 threads minted {mints['n']} session passes, expected 1"
-    print("PASS: 8 concurrent threads mint exactly one session pass")
+    assert results == ["pass-1"] * 8, results
+    assert 1 <= mints["n"] <= 8
+    print(f"PASS: 8 concurrent threads all got a pass ({mints['n']} minted), one cache entry")
 
 
 # ---------------------------------------------------------------------------
@@ -259,7 +332,7 @@ def test_task_id_reaches_the_proxy_payload():
     """The id must actually be SENT — an accepted-but-dropped kwarg would leave
     every row unlinkable in the raw ledger."""
     seen = {}
-    original = pw_access.requests.post
+    original = pw_access._http_post
 
     def capture(url, **kw):
         if url.endswith("/api/session"):
@@ -268,14 +341,14 @@ def test_task_id_reaches_the_proxy_payload():
         seen["payload"] = kw.get("json") or {}
         return _FakeResponse(200, {"ok": True, "result": {}})
 
-    pw_access._invalidate_session()
-    pw_access.requests.post = capture
+    _clear_passes()
+    pw_access._http_post = capture
     try:
         pw_access.gemini_generate("tok", model="gemini-2.5-flash", request={},
                                   task_id="handwritten-notes-abc123")
     finally:
-        pw_access.requests.post = original
-        pw_access._invalidate_session()
+        pw_access._http_post = original
+        _clear_passes()
 
     assert seen["payload"].get("task_id") == "handwritten-notes-abc123", seen["payload"]
     print("PASS: task_id is sent to the proxy on every provider call")
@@ -319,49 +392,76 @@ def test_app_creates_one_task_id_per_run_and_passes_it_everywhere():
     print("PASS: one task_id per run, threaded through every provider call")
 
 
-def test_proxy_url_resolves_at_call_time():
-    """src.config's load_dotenv runs AFTER pw_access is imported in some entry
-    points, so an import-time constant would silently ignore PW_PROXY_BASE_URL."""
+def test_proxy_url_comes_from_the_environment_at_start():
+    """The 2026-11-18 kit reads PW_PROXY_BASE_URL once, when it is imported (it
+    has no proxy_base_url()). NoteCraft sets a child engine's environment before
+    the process starts, so a value set there is honoured; a .env loaded after the
+    import is not."""
+    import importlib.util
     import os
 
     original = os.environ.get("PW_PROXY_BASE_URL")
     os.environ["PW_PROXY_BASE_URL"] = "https://example.invalid/"
     try:
-        assert pw_access.proxy_base_url() == "https://example.invalid"
+        spec = importlib.util.spec_from_file_location("pw_access_env_check", ROOT / "pw_access.py")
+        fresh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fresh)
+        assert fresh.PROXY_BASE_URL == "https://example.invalid"
     finally:
         if original is None:
             os.environ.pop("PW_PROXY_BASE_URL", None)
         else:
             os.environ["PW_PROXY_BASE_URL"] = original
-    print("PASS: proxy base URL is resolved at call time, honouring late .env loads")
+    print("PASS: the proxy base URL comes from the environment the engine starts with")
 
 
-def test_error_carries_http_status():
-    err = pw_access.PWAccessError("vertex gemini error 429: rate limited", status_code=429)
-    assert err.status_code == 429, "src/ai_client retry logic reads .status_code"
-    assert pw_access.PWAccessError("no status").status_code is None
-    print("PASS: PWAccessError carries a structured HTTP status")
+def test_error_status_is_read_from_the_kit_message():
+    """The 2026-11-18 PWAccessError carries no status_code; src/ai_client's retry
+    logic reads the status from the kit's own message instead."""
+    from src.ai_client import _status_from_error
+
+    assert _status_from_error(pw_access.PWAccessError("gemini proxy error 429: rate limited")) == 429
+    assert _status_from_error(pw_access.PWAccessError("gemini proxy error 503: busy")) == 503
+    assert _status_from_error(pw_access.PWAccessError("no status")) is None
+    print("PASS: the HTTP status is read from the kit's error message")
 
 
-def test_expired_is_distinct_from_error():
-    """The UI needs to say 'session expired' vs 'proxy unreachable'; the kit
-    template collapses both into 'error'."""
-    source = inspect.getsource(pw_access.check_allowed_status)
-    assert '"expired"' in source, "401 must map to 'expired', not 'error'"
-    assert '"denied"' in source and '"error"' in source
-    print("PASS: check_allowed_status distinguishes expired / denied / error")
+def test_allowlist_answers_fail_closed():
+    """The 2026-11-18 kit answers allowed / denied / error (a sign-in the proxy
+    still refuses after one fresh pass is 'error', not 'expired'). Anything but
+    'allowed' keeps the gate shut."""
+    answers = {}
+    original = pw_access._http_post
+    for name, response in (("allowed", _FakeResponse(200, {"allowed": True})),
+                           ("not listed", _FakeResponse(200, {"allowed": False})),
+                           ("forbidden", _FakeResponse(403, {})),
+                           ("refused", _FakeResponse(401, {})),
+                           ("down", _FakeResponse(503, {}))):
+        _clear_passes()
+        pw_access._http_post = lambda url, response=response, **kw: (
+            _FakeResponse(200, {}) if url.endswith("/api/session") else response)
+        try:
+            answers[name] = (pw_access.check_allowed_status("tok"), pw_access.check_allowed("tok"))
+        finally:
+            pw_access._http_post = original
+            _clear_passes()
+    assert answers == {"allowed": ("allowed", True), "not listed": ("denied", False),
+                       "forbidden": ("denied", False), "refused": ("error", False),
+                       "down": ("error", False)}, answers
+    print("PASS: only 'allowed' opens the gate")
 
 
-def test_session_pass_can_be_invalidated():
-    """The direct-Vertex path (and its token cache) was removed in the kit's
-    Gemini migration — the 7-day session pass is now the only cached
-    credential, and a dead one must be droppable instead of replayed."""
-    assert hasattr(pw_access, "_invalidate_session")
-    pw_access._session.update({"token": "stale", "expiry": 9e9})
-    pw_access._invalidate_session()
-    assert pw_access._session["token"] == ""
-    assert pw_access._session["expiry"] == 0.0
-    print("PASS: a dead session pass can be invalidated instead of replayed")
+def test_session_passes_can_be_dropped_on_sign_out():
+    """The 7-day pass is the only cached credential: one per Google token in
+    _sessions. Signing out must drop them instead of letting the next user of
+    the machine ride the previous identity's pass (app.py does this)."""
+    with pw_access._sessions_lock:
+        pw_access._sessions["stale"] = {"token": "stale-pass", "expiry": 9e9}
+    _clear_passes()
+    assert pw_access._sessions == {}
+    source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "pw_access._sessions.clear()" in source, "app.py's sign-out no longer drops the passes"
+    print("PASS: session passes can be dropped on sign-out")
 
 
 def _run_all():

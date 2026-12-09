@@ -25,6 +25,8 @@ without that helper, or for a `PW_PROXY_GPT_PATH` override.
 """
 from __future__ import annotations
 
+import contextvars
+import inspect
 import os
 import re
 import time
@@ -332,6 +334,48 @@ def _route_error(status: int) -> ProxyRequestError:
     return ProxyRequestError(f"GPT proxy call failed (status {status or 'unknown'})")
 
 
+# pw-app-kit 2026-11-18's helpers take no timeout: every AI call is sent with the
+# kit's fixed _AI_TIMEOUT. The caller's own limit (notesbot sets 30 s to 15 min)
+# still reaches HTTP: the kit's single request step, _post, is wrapped once and
+# swaps the AI-call timeout for the limit of the call in progress, read from this
+# context variable. The kit's short steps (_TIMEOUT) keep theirs, and the kit
+# file itself stays exactly as shipped.
+_CALL_TIMEOUT: contextvars.ContextVar = contextvars.ContextVar("pw_gpt_call_timeout", default=None)
+
+
+def _parameters(call) -> tuple:
+    try:
+        return tuple(inspect.signature(call).parameters)
+    except (TypeError, ValueError):
+        return ()
+
+
+def _honour_call_timeout() -> None:
+    post = getattr(pw_access, "_post", None)
+    if not callable(post) or getattr(post, "honours_call_timeout", False):
+        return
+
+    # The 2026-12-04 kit also passes retry_network= to _post (big uploads,
+    # Mathpix): any other argument goes through to the kit unchanged.
+    def timed_post(path, google_token, payload, timeout, *args, **kwargs):
+        limit = _CALL_TIMEOUT.get()
+        if limit is not None and timeout == getattr(pw_access, "_AI_TIMEOUT", None):
+            timeout = limit
+        return post(path, google_token, payload, timeout, *args, **kwargs)
+
+    timed_post.honours_call_timeout = True
+    pw_access._post = timed_post
+
+
+def _with_call_timeout(timeout: float, call, *args, **kwargs):
+    _honour_call_timeout()
+    token = _CALL_TIMEOUT.set(timeout)
+    try:
+        return call(*args, **kwargs)
+    finally:
+        _CALL_TIMEOUT.reset(token)
+
+
 def gpt_generate(token_provider, *, model: str, request: dict, filename: str = "",
                  input_unit: str = "", count: Any = None, task_id: str = "",
                  app: str = pw_access.APP_NAME, timeout: float | None = None) -> dict:
@@ -342,8 +386,13 @@ def gpt_generate(token_provider, *, model: str, request: dict, filename: str = "
     """
     shipped = getattr(pw_access, "gpt_generate", None) or getattr(pw_access, "openai_generate", None)
     if callable(shipped) and route() == DEFAULT_ROUTE:
-        return shipped(token_provider, model=model, request=request, filename=filename,
-                       input_unit=input_unit, count=count, task_id=task_id, app=app)
+        fields = dict(model=model, request=request, filename=filename, input_unit=input_unit,
+                      count=count, task_id=task_id, app=app)
+        if timeout is None:
+            return shipped(token_provider, **fields)
+        if "timeout" in _parameters(shipped):
+            return shipped(token_provider, timeout=timeout, **fields)
+        return _with_call_timeout(timeout, shipped, token_provider, **fields)
 
     payload = {
         "app": app,

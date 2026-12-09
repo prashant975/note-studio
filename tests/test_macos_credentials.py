@@ -53,10 +53,14 @@ def test_keychain_failure_never_returns_plaintext(vault, monkeypatch):
 def test_google_registration_is_read_without_plaintext_temporary_file(vault, tmp_path):
     import json
     from sheets_bridge import google_auth
+    folder=tmp_path/'registration'
+    folder.mkdir()
     registration={'web':{'client_id':'synthetic.apps.googleusercontent.com','client_secret':'synthetic-private-registration'}}
-    target=tmp_path/'google-client.json'
+    target=folder/'google-client.json'
     target.write_text(json.dumps(vault.protect(json.dumps(registration))))
     assert google_auth.client_config(target)==registration
     assert google_auth.client_id_of(target)=='synthetic.apps.googleusercontent.com'
     assert 'synthetic-private-registration' not in target.read_text()
-    assert list(tmp_path.iterdir())==[target]
+    # Its own folder: tmp_path also holds the conftest's per-test data folders,
+    # which a background thread of an earlier test can create at any moment.
+    assert list(folder.iterdir())==[target]

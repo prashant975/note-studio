@@ -124,11 +124,14 @@ def load_edition(monkeypatch, edition):
     return loaded
 
 
+# Since 9 December 2026 every Windows installer is NoteCraft_Setup_<version>.exe (the owner: the
+# UPSC part is never in it and its name does not say so). Files named as before, with the
+# edition in the name, are never picked.
 @pytest.mark.parametrize("edition,prefix,other", [
     ("full", "NoteCraft_Setup", "NoteCraft_Setup_NoUPSC"),
-    ("noupsc", "NoteCraft_Setup_NoUPSC", "NoteCraft_Setup"),
-    ("noupsc-nopwbooks", "NoteCraft_Setup_NoUPSC_NoPWBooks", "NoteCraft_Setup_NoUPSC"),
-    ("nopwbooks", "NoteCraft_Setup_NoPWBooks", "NoteCraft_Setup"),
+    ("noupsc", "NoteCraft_Setup", "NoteCraft_Setup_NoUPSC"),
+    ("noupsc-nopwbooks", "NoteCraft_Setup", "NoteCraft_Setup_NoUPSC_NoPWBooks"),
+    ("nopwbooks", "NoteCraft_Setup", "NoteCraft_Setup_NoPWBooks"),
 ])
 def test_shared_drive_folder_only_offers_own_installers_and_notes(monkeypatch, edition, prefix, other):
     module = load_edition(monkeypatch, edition)
@@ -141,8 +144,8 @@ def test_shared_drive_folder_only_offers_own_installers_and_notes(monkeypatch, e
     assert len(rows) == 1 and rows[0]["file_id"] == "own" and rows[0]["notes_file"] == "own-notes"
 
 
-@pytest.mark.parametrize("edition,other", [("noupsc", "NoteCraft_Setup"), ("full", "NoteCraft_Setup_NoUPSC"),
-    ("noupsc-nopwbooks", "NoteCraft_Setup"), ("noupsc-nopwbooks", "NoteCraft_Setup_NoUPSC"),
+@pytest.mark.parametrize("edition,other", [("noupsc", "NoteCraft_Setup_NoUPSC"), ("full", "NoteCraft_Setup_NoUPSC"),
+    ("noupsc-nopwbooks", "NoteCraft_Setup_NoUPSC_NoPWBooks"), ("noupsc-nopwbooks", "NoteCraft_Mac_NoUPSC_NoPWBooks"),
     ("full", "NoteCraft_Setup_NoUPSC_NoPWBooks")])
 def test_cached_other_edition_cannot_download_or_install(monkeypatch, edition, other):
     loaded = load_edition(monkeypatch, edition)
@@ -164,11 +167,16 @@ def test_unnamed_update_references_are_not_accepted():
         updater.require_edition({"version": "2099.1.1.1", "file_id": "unknown-edition"})
 
 
-@pytest.mark.parametrize("without,edition,prefix", [([], "full", "NoteCraft_Setup"),
-    (["upsc"], "noupsc", "NoteCraft_Setup_NoUPSC"), (["pw_books"], "nopwbooks", "NoteCraft_Setup_NoPWBooks"),
-    (["upsc", "pw_books"], "noupsc-nopwbooks", "NoteCraft_Setup_NoUPSC_NoPWBooks")])
-def test_both_build_paths_stage_only_their_engines_and_keep_distinct_outputs(tmp_path, monkeypatch, without, edition, prefix):
-    """Exercise the real build orchestration; replace only expensive tools and engine copies."""
+@pytest.mark.parametrize("without,edition", [([], "noupsc"), (["upsc"], "noupsc"),
+    (["pw_books"], "noupsc-nopwbooks"), (["upsc", "pw_books"], "noupsc-nopwbooks")])
+def test_both_build_paths_stage_only_their_engines_and_keep_distinct_outputs(tmp_path, monkeypatch, without, edition):
+    """Exercise the real build orchestration; replace only expensive tools and engine copies.
+
+    The owner, 9 December 2026: the UPSC part is never in the installer, asked for or not, and
+    no file name or installer page says what is left out. Named as QBG One's: NoteCraft.exe,
+    and NoteCraft_Setup_<version>.exe / .txt for the release folder."""
+    prefix = "NoteCraft"
+    left_out = {"upsc", *without}
     root = tmp_path / "project"
     source_release = root / "note_studio" / "static" / "release.json"
     source_release.parent.mkdir(parents=True)
@@ -215,20 +223,27 @@ def test_both_build_paths_stage_only_their_engines_and_keep_distinct_outputs(tmp
         args += ["--without", engine]
     monkeypatch.setattr(sys, "argv", args)
     build_installer.main()
-    expected = [e for e in build_installer.ENGINES if e not in without]
+    expected = [e for e in build_installer.ENGINES if e not in left_out]
+    assert "upsc" not in expected
     assert copied == ["note_studio", *expected] and probes == expected
     assert libraries == [e for e in build_installer.CHILD_ENGINES if e in expected]
     destination = next(build_installer.DIST.iterdir())
-    assert destination.name.endswith("-" + edition) if edition != "full" else destination.name[-1].isdigit()
-    assert (destination / (prefix + ".exe")).is_file()
-    assert list(destination.glob(prefix + "_*.txt"))
+    assert destination.name.endswith("-" + edition)
+    version = json.loads(next(build_installer.WORK_ROOT.glob("*/verification.json")).read_text())["release"]["version"]
+    assert sorted(p.name for p in destination.iterdir()) == sorted([
+        "NoteCraft.exe", f"NoteCraft_Setup_{version}.exe", f"NoteCraft_Setup_{version}.txt",
+        "QUICK_START.txt", "SHA256.txt"])
+    assert (destination / f"NoteCraft_Setup_{version}.txt").read_text(encoding="utf-8") == "Edition check\n"
+    page = (destination / "QUICK_START.txt").read_text(encoding="utf-8")
+    assert page.startswith(f"NOTECRAFT {version} - TEAM UPDATE\n\nWHAT'S NEW\n- Edition check\n\nGET STARTED\n")
+    assert "Run NoteCraft.exe" in page
+    assert "UPSC" not in page and "not in this installation" not in page.lower()
+    assert ("PW Books is included." in page) == ("pw_books" in expected)
     record = json.loads(next(build_installer.WORK_ROOT.glob("*/verification.json")).read_text())
     assert record["release"]["engines"] == expected
+    assert record["release"]["edition"] == edition
     assert record["release"]["releases"] == "same-folder"
-    if without:
-        assert source_release.read_bytes() == original_bytes
-    else:
-        assert json.loads(source_release.read_text())["edition"] == "full"
+    assert source_release.read_bytes() == original_bytes      # never a full build, so never rewritten
 
 
 def test_explicit_preserved_libraries_are_copied_without_using_an_original(tmp_path, monkeypatch):

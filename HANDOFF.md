@@ -1,5 +1,88 @@
 # Note Studio — Handoff (newest first)
 
+## GitHub update on Windows (answer copies, sheet rows 3 at a time, new PW kit); installer without UPSC, named as QBG One's; 2026.12.9.3 built and installed — 9 December 2026 (22:45)
+
+**What the user asked (Windows PC):**
+- "build and install".
+- Then: "tell the folder where i have to upload the exe".
+- Then: "never add upsc notes part in the installer but dont menstion that on the installer name make installer formate just like qbg one".
+
+**Merged:**
+- `main` fast-forwarded `e0c0a6f` → `origin/codex/macos-windows-compatibility` @ `5142028`, 3 commits:
+  - pw-app-kit 2026-12-04 in all four engines;
+  - Mac launcher reopen;
+  - 2026.12.9.2: answer copies, sheet rows 3 at a time, one note from several PDFs.
+- The 20 Nov Windows fixes stay uncommitted on top.
+  - Backup: `_build/github_update_20261209_local_backup/`.
+  - Stash entry "… (before GitHub update 2026-12-09)" kept.
+- Conflicts were `HANDOFF.md` (both kept) and `data_guard.py`: the Mac's new-kit reasons, plus the Windows wrapper/test reasons.
+
+**Fixed for the new kit (Windows-only files, all in `ENGINE_COPIES`):**
+- The new kit calls `_post(..., retry_network=...)` for big uploads and Mathpix.
+  - The 20 Nov timeout wrappers in `shortnotes/sheets_bridge/pw_openai.py` and `pw_books/src/ai_client.py` took 4 arguments, so those calls would raise TypeError.
+  - They now pass `*args, **kwargs` on.
+  - New tests: `test_the_timeout_wrapper_passes_the_kits_other_arguments_on` (PW Books contract) and `test_the_gpt_timeout_wrapper_passes_the_kits_other_arguments_on` (Short Notes). They fail on the old wrapper with exactly that TypeError.
+- The new kit sends all HTTP through `pw_access._http_post`, a pooled session.
+  - Tests that faked `requests.post` would have reached the real proxy.
+  - The local kit tests now fake `_http_post`.
+  - Engine suites ran with `PW_PROXY_BASE_URL=http://127.0.0.1:9`, so nothing could reach the proxy. Because of that, `test_app_name_matches_the_whitelisted_header` fails by design.
+
+**Installer: never UPSC, QBG One's names (the user's standing rule, added to `CLAUDE.md`):**
+- `build_installer.py` always adds `upsc` to `--without`.
+- `version.setup_name()` gives `NoteCraft_Setup` on Windows for every edition. The Mac keeps `NoteCraft_Mac[_NoUPSC…]`, so installed Macs still find their zips.
+- Output, as QBG One's "QBG One.exe" + `QBG_Studio_Setup_<v>.exe`/`.txt`:
+  - `NoteCraft.exe` (`OutputBaseFilename={#AppName}`);
+  - `NoteCraft_Setup_<v>.exe` and `.txt`.
+- `QUICK_START.txt` follows QBG One's layout: `NOTECRAFT <v> - TEAM UPDATE`, WHAT'S NEW (from `--notes`), GET STARTED. It names only what is included, never what is left out.
+- Tests updated: `test_noupsc.py` (names and builder run), `test_mac_updates.py` (Windows names). README updated.
+- **Old installs** (2026.11.30.3 and earlier No-UPSC builds) look for `NoteCraft_Setup_NoUPSC_NoPWBooks_<v>.exe`. They do not see the new name, so each needs one install by hand with `NoteCraft.exe`.
+
+**Test fix:** `test_audio_notes::test_a_zip_that_cannot_be_used_is_named_in_plain_words` got short `ids`.
+- Its ids were the ZIP bytes. pytest puts the id in `PYTEST_CURRENT_TEST`, and today's bytes passed Windows' 32,767-character limit.
+- That made 2 errors, and the next test (`test_automation`) failed to set up.
+
+**Tests:**
+- NoteCraft (`_build/github_update_20261209_tests_merged.*`): 776 passed, 1 failed, 9 skipped, 3 errors.
+  - The 1 failure is Mac-only `…keeps_nothing_old`, as always.
+  - The 3 errors are the id limit above. After the fix, audio + automation gave 46 passed.
+  - Name tests rerun after the change: all pass except that Mac-only one.
+- Engines, offline, GitHub as-is → merged:
+  - Short Notes 9 → 4 failed: the 3 known since 20 Nov, plus the address test above.
+  - PW Books 29 → 5: the same 5 Google-refresh tests as on 20 Nov.
+  - notes_qc 219 passed.
+
+**Build** (`--without pw_books --keep-package --notes "…"`; UPSC added by the builder; log `_build/github_update_20261209_build.log`):
+- `dist/team/2026.12.9.3-noupsc-nopwbooks/`: `NoteCraft.exe` and `NoteCraft_Setup_2026.12.9.3.exe` (same file, 195,383,430 bytes, SHA-256 `f6f1b77eab1f2718c3c49a1778c888d27ff009acf31f8db33961281c61284b31`), plus `NoteCraft_Setup_2026.12.9.3.txt` (5 lines), `QUICK_START.txt` and `SHA256.txt`.
+- All builder checks passed: team key and QBG One's registration; imports 54 + 50; clean package; `--check` with 13 pages; QC mock run.
+- Engines packaged: shortnotes and notes_qc. The 2026.11.30.3 build was pruned (keep 1).
+
+**Install** (`_build/install_update_20261209.py`):
+1. Backup of 36 runs and 253 files. Idle and integrity confirmed.
+2. Launcher 14360 (2026.11.30.3) closed through its own Quit (WM_CLOSE).
+3. Silent installer 22:40:06–22:41:53, exit 0, no restart.
+4. Started `NoteCraft.exe`: launcher 22136, :3100, 2026.12.9.3.
+5. Checks:
+   - 357/357 app files identical to staging; 10 pages 200;
+   - `/new` offers Solved answer copy, "Make one note from all these PDFs" and CSIR NET;
+   - the Smart Queue says "up to 3 at the same time"; automation makes 3 rows at the same time;
+   - signed in with no new sign-in;
+   - Settings → System says "put NoteCraft_Setup_<version>.exe (and its .txt notes)"; no page shows NoUPSC.
+6. History: tables identical; only `update_checked` and `whats_new_state` changed.
+   - One saved file changed by design: `categories/foundation/category.json` got `answer_copy` (the release offers answer copies in Foundation). Its `.bak` equals the old file.
+   - The install script's strict file check stopped on it; the record (`history_verification.json`) was written naming it.
+- The install folder still holds `engines/upsc` and `engines/pw_books` from an older full install. Updates never delete. The drift gate reads that PW Books copy.
+
+**Gates:**
+- compare `before_github_update_20261209` → `after_install_20261209`: nothing lost, no original touched.
+  - Changed: `note_studio.db`, the protected sheet token, `categories/foundation/category.json`.
+  - New: its `.bak`.
+- Drift passes (approved reference): merged tree, and installed copy 81/81.
+
+**Not done (needs the user):**
+- Upload `NoteCraft_Setup_2026.12.9.3.exe` and `.txt` to the team folder `1vQXzi3kWd-k_LnVcvF-Izeq2tKEND0zO` by hand. The connected Google account cannot see it.
+- Commit/push.
+- The Mac zip name still carries `_NoUPSC`.
+
 ## Answer copy: logo + watermark, text on the lines, full-size fractions, bigger diagrams — 9 December 2026
 
 The user, with a Word screenshot of run 29's Q.2: "header paper code water mark / logo / fractions / equations
@@ -260,6 +343,65 @@ like … a single note from the 6 pdf".
 - The owner approved running these 25 with NoteCraft's usual formatting and quality checks. The run and receipts are under `_build/bscn_20261207`, outside Git.
 - Linked all 25 new Docs in P and their 25 PDFs in M (88 pages). The final sheet read confirmed all 878 pairs, matched each new PDF to its Doc, and verified the original 853 pairs against the baseline. Final data guard passed. The PDF ledger and run log updated during export.
 
+## GitHub update on Windows (3 notes at once, faster audio, saved sign-in kept); 2026.11.30.3 built and installed — 30 November 2026 (14:50)
+
+**What the user asked (Windows PC):** "build and install by updating code from the github".
+
+**Merged:**
+- Local `main` fast-forwarded from `2b46873` to `origin/codex/macos-windows-compatibility` @ `e0c0a6f` (5 commits).
+- The 20 November Windows fixes stay uncommitted on top.
+  - Backup: `_build/github_update_20261130_local_backup/` (git patch + the two untracked files).
+  - A new stash entry "local uncommitted fixes 2026-11-20 (before GitHub update 2026-11-30)" is kept beside the older one.
+- Only `HANDOFF.md` conflicted (both sides kept). `signin.py`, `guides.py`, `whats_new.py` and `build_installer.py`
+  merged by themselves.
+- The branch changed no file under `engines/` or `NoteStudio_Kit/`, and no `requirements*.txt`.
+
+**Drift reference kept safe:** the Mac's new rule makes `build_installer.py` keep 1 build. That prunes
+`_build/2026.10.26.1-hv0lxkzl`, whose `verification.json` is the approved PW Books drift reference. It was copied first
+to `_build/drift_reference/2026.10.26.1-hv0lxkzl-verification.json`. `_build/github_update_20261130_drift_gate.py`
+reads it there; use that gate from now on.
+
+**Tests** (`_build/github_update_20261130_tests_merged.*`): NoteCraft **534 passed, 2 failed, 9 skipped**.
+- `test_mac_updates::test_a_mac_build_removes_the_earlier_builds_and_keeps_nothing_old`: fails on Windows only.
+  `sorted(dist.iterdir())` sorts WindowsPath without case, so `kept-…` comes before `NoteCraft…`. The Mac builder is
+  Mac-only and the right files are removed. Left as on GitHub.
+- `test_make_notes::test_without_sign_in_the_run_says_what_to_do_and_the_queue_holds`: failed once under full-suite
+  load. The first item took over `STAGGER = 5` s to fail, so a second item started.
+  - It passed alone, and 3 times in a row with `test_queue.py` and `test_signin_restore.py` (34/34 each).
+  - In use, at worst a second queued item also stops for the sign-in, at no cost.
+- Engine suites not rerun: no engine file changed.
+
+**Build** (`--without upsc --without pw_books --keep-package`, default `--keep 1`, no publish; log
+`_build/github_update_20261130_build.log`):
+- `dist/team/2026.11.30.3-noupsc-nopwbooks/NoteCraft_Setup_NoUPSC_NoPWBooks_2026.11.30.3.exe`, 195,196,332 bytes.
+- SHA-256 `d0f083714dec4ecdc2b1cbc8088a9f6acf18a0496b9904154d24c03125b51f89`.
+- All builder checks passed: team key and QBG One's registration built in; imports 50 + 48; clean package;
+  `--check` with 13 pages; QC mock run.
+- As the rule says, the builder removed every older build: 9 folders in `dist/team` (2026.10.23.1 … 2026.11.27.3) and 15
+  old `_build/<version>-…` staging records.
+
+**Install** (`_build/install_update_20261130.py`, data only, no app copy):
+1. Backup of 36 runs and 253 files; idle and integrity confirmed. NoteCraft was not running, so nothing was closed.
+2. Silent installer 14:46:14–14:47:44, exit 0, no restart.
+3. Started `NoteCraft.exe`: launcher 14360, :3100, version 2026.11.30.3.
+4. Checks:
+   - 339/339 app files identical to staging;
+   - 10 pages 200; the Smart Queue says "up to 3 at the same time";
+   - `/audio` takes `.zip`; CSIR NET offered on `/new`;
+   - the sign-in card says "Signed in as …" with no new sign-in;
+   - history tables identical; only `update_checked` and `whats_new_state` changed.
+- The installed folder still holds `engines/upsc` (170 files) and `engines/pw_books` (81) from an older full install.
+  The No-UPSC installer leaves them, and the drift gate reads that PW Books copy.
+
+**Gates:**
+- compare `before_github_update_20261130` → `after_install_20261130`: nothing lost, no original touched.
+  - Changed: `note_studio.db` and the protected sheet token `89bee3….protected.json` (refreshed by the app at start).
+- Drift passes with the approved reference: merged tree, and installed copy 81/81.
+
+**Not done (needs the user):**
+- Commit/push.
+- Uploading the installer to the team folder.
+
 ## The saved Google sign-in is kept: no more "Sign in" again and again — 30 November 2026
 
 The user: "this app ask again and again for sign in fix this it was not saving the sign in tokken".
@@ -394,6 +536,66 @@ The user: "also give option to upload zip file for audio notes".
 - **Tests:** `test_audio_notes.py` 29 (+6): a Mac-made ZIP through the app, folders and order, and four refusals. Full
   suite 495 passed, 19 skipped.
 - Not built, installed or committed: the installed 2026.11.27.1 still takes PDFs only.
+
+## GitHub update on Windows (audio notes, CSIR NET, Google Docs, one team folder); 2026.11.27.3 built and installed — 27 November 2026 (15:30)
+
+**What the user asked (Windows PC):** "i have updated the code on github check and use it and then build and install",
+then "ok continue with build and install".
+
+**Merged:**
+- Local `main` fast-forwarded from `19a087d` to `origin/codex/macos-windows-compatibility` @ `2b46873` (8 commits, PR #1).
+- The 20 November Windows fixes (QBG One's sign-in, `google_registration.py`, kit timeouts, …) stay uncommitted on top.
+  - Backup before merging: `_build/github_update_20261127_local_backup/` (patch + the two untracked files). The git
+    stash entry "local uncommitted fixes 2026-11-20 …" is still kept.
+  - Two overlaps, both sides kept: `whats_new.py` (both imports; the Mac's tours, then `2026-11-20-signin-first`) and
+    this file. `guides.py`, `settings_routes.py` and `tests/test_installed.py` merged by themselves.
+- The branch changed no file under `engines/` or `NoteStudio_Kit/`.
+
+**Build Python:** `lameenc` 1.9.0 (cp313 win_amd64 wheel, the Mac's version) installed into Python 3.13. The branch's
+`requirements.txt` lists it for MP3 audio, and the builder stops without it.
+
+**Tests** (`_build/github_update_20261127_tests_merged.*`):
+- NoteCraft: **509 passed, 6 failed, 9 skipped** before `lameenc`. All 6 failures were in `test_audio_notes.py`
+  (WAV instead of MP3).
+- With `lameenc`: `test_audio_notes.py` **23 passed**, so the suite is 515 passed, 9 skipped.
+- Engine suites not rerun: no engine file changed since the 20 November run.
+
+**Build** (`--without upsc --without pw_books --keep 1000 --keep-package`, no upload; log `_build/github_update_20261127_build.log`):
+- `dist/team/2026.11.27.3-noupsc-nopwbooks/NoteCraft_Setup_NoUPSC_NoPWBooks_2026.11.27.3.exe`, 195,191,419 bytes.
+- SHA-256 `7adc9f94c6b6a67a19e23ed6567f82372e673eeaba35fde41df5083c21827d92`.
+- Staged: `_build/2026.11.27.3-noupsc-nopwbooks-fvx46sx3`.
+- All builder checks passed: team key and QBG One's registration built in; imports 50 + 48; clean package;
+  `--check` with 13 pages; QC mock run.
+- The package carries `lameenc`, `note_studio/audio` and the `csir_net` pack.
+- The builder removed the 2026.11.20.1 staging copy itself (`--keep-package` keeps only the current one).
+
+**Install** (`_build/install_update_20261127.py`):
+1. Backup of 36 runs and 251 files; idle and integrity confirmed. NoteCraft was not running, so nothing was closed.
+2. Silent installer 15:25:58–15:26:52, exit 0.
+3. Started `NoteCraft.exe`: launcher 22916, :3100, version 2026.11.27.3.
+4. Checks:
+   - 339/339 app files identical to staging;
+   - 10 pages 200 (`/`, `/signin`, `/new`, `/audio`, `/runs`, `/queue`, `/automation`, `/settings`,
+     `/settings/categories`, `/settings/system`);
+   - CSIR NET offered on `/new`;
+   - signed in on `/signin` with the QBG One client;
+   - history tables identical; only `update_checked` and `whats_new_state` changed.
+
+**Gates:**
+- Drift passes with the approved PW Books reference (`_build/github_update_20261120_drift_gate.py`): merged tree and
+  installed copy (81/81).
+- `compare before_github_update_20261127 → after_install_20261127`: **STOP**, reported to the user, waiting for them.
+  - "Data gone": only `note_studio.db-wal` (0 bytes before) and `note_studio.db-shm` (SQLite's shared-memory index).
+    SQLite removed them when it closed the database cleanly.
+  - JSON entries lost: 0; originals touched: 0.
+  - Changed: `note_studio.db` and the protected sheet token `89bee3….protected.json` (refreshed by the app at start).
+  - New: the seeded `categories/csir_net` pack.
+
+**Not done (needs the user):**
+- Accepting the compare STOP above.
+- Commit/push.
+- Uploading the installer to the team folder (the Mac session asks for the `.exe` to be dropped there by hand).
+- A paid Audio notes or CSIR NET run on Windows.
 
 ## Mac and Windows update from one folder (the team folder), as in Doubt Desk; Mac 2026.11.27.2 — 27 November 2026 (13:00)
 
@@ -1068,6 +1270,91 @@ content doesn't miss, that was already a final notes, I have to just design it l
   Settings switch (PACKAGED_PAGES_OK).
 - The version label is unchanged; only the Windows builder bumps it.
 - Committed and pushed to `codex/macos-windows-compatibility` so the user can build the Windows installer.
+
+## GitHub update on Windows; QBG One's Google sign-in; 2026.11.20.1 built and installed — 20 November 2026
+
+**What the user asked (Windows PC):**
+- Check the GitHub update, test it, fix the reported issues, then build and install.
+- Mid-way: "leave UPSC part and keep everything same from the github".
+- After seeing Google's "hasn't verified this app" page (developer pkeducation511@gmail.com): use QBG One's login credential and remove the old one.
+
+**Merged:**
+- Local `main` fast-forwarded to `origin/codex/macos-windows-compatibility` @ `19a087d` (PR #1, 26 commits).
+- The fixes below are uncommitted. Nothing committed or pushed.
+- GitHub CI never ran the last commits: the account's billing/spending limit blocked the jobs.
+
+**Sign-in: QBG One's Google client, the old one removed**
+- Old: `short-notes-automation` (`1036568197198-…`, Desktop), taken from `shortnotes-core/client_secret.json`. It is the unverified app.
+- New: QBG One's Web client (`195954488363-…`, callback `http://127.0.0.1:8765/auth/google/callback`). It is the same project the Mac NoteCraft signs in with.
+- On this PC it was built from QBG One's installed `deployment.json` and saved through `google_registration.save` to `~/.note_studio/google-client.json` (DPAPI). Script: scratch `use_qbg_registration.py`; no plaintext copy kept.
+- `old_app.environment` and `signin.registration_ready` no longer fall back to the Short Notes original's registration. That file itself is untouched.
+- The builder carries `paths.signin_registration()`. It decrypts the protected file, accepts Web registrations, and takes `--registration FILE`. The installed `deployment/client_secret.json` is now QBG's.
+- The old saved login in the shared `~/.shortnotes_bridge/tokens/89bee3….json` is kept, because the old Short Notes exe uses it.
+  - NoteCraft ignores it (`_load_cached` client mismatch).
+  - A new sign-in is saved beside it as `89bee3….protected.json` (DPAPI).
+  - Every user signs in once after this update; the tour says so.
+
+**Other fixes:**
+- **Google registration from the app.** `note_studio/google_registration.py` adds `POST /settings/signin/registration` and a file chooser on the sign-in card (Settings and `/signin`). It refuses tokens and non-Google endpoints and keeps a `.bak`. Sign-in uses the file without a restart. `scripts/configure_google.py` uses the same checks.
+- **`Start NoteCraft.bat`:** uses `.venv` if present, else a Python that already imports fastapi/uvicorn/jinja2 (this PC), else runs setup. Checked with a stand-in app: no install on this PC.
+- **Kit 2026-11-18 timeouts (kit file untouched):**
+  - Short Notes' `pw_openai` keeps its 30 s–15 min GPT limits, through a context variable on a once-wrapped `pw_access._post`.
+  - PW Books' `ai_client.kit_call` does the same for its default 120 s and the `model_router` 20 s probe.
+- **PW Books stand-alone app:** `app.py` sign-out clears `_sessions`; diagnostics read `PROXY_BASE_URL`.
+- **Engine tests moved to the new kit's contract:** PW Books `test_pw_kit_contract.py` and `test_auth_refresh.py`, Short Notes `test_sheets_bridge.py`. The new `ENGINE_COPIES` entries each give a reason.
+- **Small fixes:**
+  - `whats_new.js`: `"use strict"` is the first statement again.
+  - `setup.py --dev` installs `requirements-browser.txt`.
+  - `test_macos_credentials` no longer flakes on the conftest home folder.
+  - Tour `2026-11-20-signin-first`; `/signin` and `/settings` guides; CROSS_PLATFORM note.
+
+**Left exactly as on GitHub (user): `engines/upsc` and `engines/notes_qc`.**
+- With the new kit, 4 UPSC engine tests fail:
+  - 3 in `test_auth_session` read `pw_access._session`;
+  - `test_robustness_fixes` timeout test.
+- Their stand-alone apps' `proxy_session._seed` would raise AttributeError: Streamlit sign-in, and QC `run_cli --session`.
+- NoteCraft's `engine_main` path does not use any of these.
+
+**Tests** (logs `_build/github_update_20261120_*`):
+
+| Suite | Result | vs `main` |
+|---|---|---|
+| NoteCraft | 434 passed, 5 skipped | — |
+| Short Notes | 3 failed | same 3 as `main` |
+| PW Books | 5 failed | same 5 as `main` |
+| notes_qc | 219 passed | — |
+| UPSC (its own `.venv`) | 4 failed | above |
+
+The UPSC practice-builder and DPP-upload failures seen once are order/data dependent and identical on `main`.
+
+**Gates:**
+- Snapshots: `before_github_update_20261120` → `after_github_update_20261120` → `after_install_20261120`.
+- Nothing lost, no original touched.
+- Changed: `note_studio.db` and the shared token `89bee3…`, both refreshed by the installed app at start.
+- New: `google-client.json`.
+- Drift passes with the approved PW Books reference (`_build/github_update_20261120_drift_gate.py`; installed copy 81/81 against the record).
+
+**Build** (`--without upsc --without pw_books --keep 1000 --keep-package`, no upload):
+- `dist/team/2026.11.20.1-noupsc-nopwbooks/NoteCraft_Setup_NoUPSC_NoPWBooks_2026.11.20.1.exe`, 195,025,875 bytes.
+- SHA-256 `3a9112eae2fd8657d296f93c81224dfab30dcf99cccd177fa448e84d814e3147`.
+- Staged: `_build/2026.11.20.1-noupsc-nopwbooks-cb2c4h0j`.
+- All builder checks passed: imports 50 + 48, clean package, `--check` with 13 pages, QC mock run.
+
+**Install** (`_build/install_update_20261120.py`):
+1. Backup of 36 runs and 251 files; idle confirmed.
+2. Launcher 15148 closed through its own Quit (WM_CLOSE).
+3. Silent installer 13:36:44–13:37:45, exit 0, no restart.
+4. Restarted: launcher 21708, server 21312, :3100, version 2026.11.20.1.
+5. Checks:
+   - 323/323 app files identical to staging;
+   - 12 pages 200;
+   - `/signin` button enabled;
+   - history tables identical; only `update_checked` changed.
+
+**Not done (needs the user):**
+- A real Google sign-in with the new client on Windows (works on the Mac).
+- Commit/push to PR #1.
+- Uploading the installer to the release folder.
 
 ## All 14 Nursing Google Docs made, shared with PW, last-page fixes — night of 16–17 November 2026
 

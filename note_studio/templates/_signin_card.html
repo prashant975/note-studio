@@ -15,9 +15,14 @@
   <div class="bd">
     {% if not signin.configured and signin.state != 'ready' %}
       <div class="note warn"><div class="ntext"><div class="hd">Set up Google sign-in on this computer</div>
-        <p>Ask your administrator for this app's Google Desktop registration JSON. Keep it at
-          <code>~/.note_studio/google-client.json</code>, then restart {{ brand.APP_NAME }}. Do not use a Windows token file.</p>
-        <p>Your own @pw.live login becomes available after setup. Local saved work stays available.</p>
+        <p>Ask your administrator for {{ brand.APP_NAME }}'s Google registration file (a .json file) and choose it here.
+          {{ brand.APP_NAME }} keeps it protected for your account on this computer only.</p>
+        <form method="post" action="/settings/signin/registration" enctype="multipart/form-data" class="btn-row">
+          <input type="hidden" name="next" value="{{ signin_next|default('/settings#signin') }}">
+          <input type="file" name="registration" accept=".json,application/json" required>
+          <button class="btn sm" type="submit">{{ ico.i('key', 14) }} Use this file</button>
+        </form>
+        <p class="small muted">Never choose a saved sign-in from another computer. Your saved work stays available.</p>
       </div></div>
     {% endif %}
     {% if signin.state == 'ready' %}

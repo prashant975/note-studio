@@ -4,9 +4,11 @@ def test_first_launch_shows_registration_and_separate_signin_action(client):
     response = client.get('/settings')
     assert response.status_code == 200
     assert 'Set up Google sign-in on this computer' in response.text
-    assert '~/.note_studio/google-client.json' in response.text
+    # Chosen in the app, never copied into a hidden folder by hand.
+    assert 'action="/settings/signin/registration"' in response.text
+    assert '~/.note_studio/google-client.json' not in response.text
     assert 'Set up my separate sign-in' in response.text
-    assert 'Windows token file' in response.text
+    assert 'Never choose a saved sign-in' in response.text
 
 
 def test_existing_registration_path_keeps_signin_available(tmp_path, monkeypatch):
@@ -89,7 +91,7 @@ def test_launcher_opens_signin_entry_point(monkeypatch):
     assert opened==['http://127.0.0.1:3100/signin']
 
 
-def test_imported_registration_wins_over_legacy_but_preserves_fallback(tmp_path, monkeypatch):
+def test_imported_registration_is_used_and_the_old_short_notes_one_never(tmp_path, monkeypatch):
     from note_studio import old_app, paths
     home=tmp_path/'new home';home.mkdir()
     original=tmp_path/'original';original.mkdir()
@@ -100,5 +102,6 @@ def test_imported_registration_wins_over_legacy_but_preserves_fallback(tmp_path,
     monkeypatch.delenv('NOTE_STUDIO_GOOGLE_CLIENT',raising=False)
     assert old_app.environment('no')['SHEETS_BRIDGE_CLIENT_SECRET']==str(configured)
     configured.unlink()
-    assert old_app.environment('no')['SHEETS_BRIDGE_CLIENT_SECRET']==str(legacy)
+    # The old Short Notes app's registration (an unverified Google app) is not a fallback.
+    assert 'SHEETS_BRIDGE_CLIENT_SECRET' not in old_app.environment('no')
     assert legacy.read_text()=='{"installed":{}}'

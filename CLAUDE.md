@@ -41,6 +41,12 @@ which phase is done.
   user says so in the current conversation.
 - **Releases.** Every release with a user-facing feature adds a
   `whats_new.TOURS` entry and updates the page guide.
+- **No UPSC in the installer** (the user, 9 Dec 2026: "never add upsc notes
+  part in the installer but dont mention that on the installer name").
+  - `build_installer.py` always leaves UPSC out.
+  - Name the installer files as QBG One does: `NoteCraft.exe` and
+    `NoteCraft_Setup_<version>.exe` / `.txt`. No file name or installer page
+    says what is left out.
 - **No old app versions are kept** (the user, 27 Nov 2026: about 51 GB of
   old NoteCraft copies filled the Mac).
   - `build_macos.py` clears dist/'s earlier Mac builds itself. Never move a

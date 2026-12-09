@@ -650,7 +650,9 @@ def test_folders_inside_a_zip_lead_the_names_and_keep_the_order():
     (b"PK\x03\x04 broken", "is not a ZIP file that opens"),
     (_zip({"Lecture 1.pdf": b"%PDF-1.4 locked"}, locked="Lecture 1.pdf"), "locked with a password"),
     (_zip({f"Lecture {n}.pdf": pdf(f"z{n}") for n in range(1, 23)}), "one chapter takes at most 20"),
-])
+# Short ids: pytest keeps the test's id in an environment variable, and an id made of the zip's
+# bytes can pass Windows' 32,767-character limit (9 Dec 2026), which stops the test and the next one.
+], ids=["no-pdf", "not-a-zip", "locked", "too-many-pdfs"])
 def test_a_zip_that_cannot_be_used_is_named_in_plain_words(client, upload, words):
     response = client.post("/new", data=FORM, files=[("files", ("Chapter.zip", upload, "application/zip"))])
     assert response.status_code == 400 and words in response.text and "Traceback" not in response.text

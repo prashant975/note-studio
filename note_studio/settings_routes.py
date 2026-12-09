@@ -121,9 +121,30 @@ def register(app, render, go):
             return go("/settings#signin", str(problem), "warn")
         except Exception:
             return go("/settings#signin", "Google sign-in could not be opened: its registration file "
-                      "is missing or could not be read. Ask your administrator for the Google Desktop registration JSON, "
-                      "save it as ~/.note_studio/google-client.json, and restart NoteCraft.", "danger")
+                      "is missing or could not be read. Ask your administrator for the Google registration file "
+                      "and add it here under Sign-in.", "danger")
         return go("/settings#signin", "Google sign-in opened in your browser. Finish it there.", "info")
+
+    @app.post("/settings/signin/registration")
+    async def add_registration(request: Request):
+        """The Google registration file an administrator handed out, added from the
+        app (never copied into a hidden folder by hand), kept protected for this
+        computer's account only."""
+        from . import google_registration
+
+        form = await request.form()
+        back = "/signin" if form.get("next") == "/signin" else "/settings#signin"
+        upload = form.get("registration")
+        data = await upload.read(google_registration.MAX_BYTES + 1) if hasattr(upload, "read") else b""
+        try:
+            saved = google_registration.save(data)
+        except google_registration.RegistrationError as problem:
+            return go(back, str(problem), "warn")
+        except Exception:
+            return go(back, "The registration could not be kept on this computer. Try again, or ask your "
+                      "administrator.", "danger")
+        signin.use_registration(saved)
+        return go(back, "Google sign-in is set up on this computer. Now press Sign in with Google.", "ok")
 
     @app.post("/settings/signout")
     def sign_out():

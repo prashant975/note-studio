@@ -131,8 +131,9 @@ def _ready_account(current, wait: float | None = None):
 
 
 def registration_ready() -> bool:
-    # Existing Windows/source installs may use the original app's registration
-    # or an explicit environment path rather than the new per-user location.
+    # The registration sign-in will use: an explicit environment path, the one
+    # added on this computer, or the one an installed NoteCraft carries. The old
+    # Short Notes app's own registration is no longer one of them (old_app.environment).
     current = _state["auth"]
     settings = getattr(current, "settings", None)
     if settings is not None:
@@ -143,8 +144,20 @@ def registration_ready() -> bool:
             return True
     configured = os.environ.get("SHEETS_BRIDGE_CLIENT_SECRET", "")
     return bool((configured and Path(configured).expanduser().is_file()) or
-                (paths.shortnotes_original()/"client_secret.json").is_file() or
                 paths.signin_registration().is_file())
+
+
+def use_registration(path: Path) -> None:
+    """A registration just added in Settings: sign-in uses it now, no restart.
+    Like old_app.environment, an added registration wins over the ones this app
+    finds by itself; a different file set outside the app is left alone."""
+    current = os.environ.get("SHEETS_BRIDGE_CLIENT_SECRET", "")
+    found_by_app = {str(p) for p in (paths.home() / "google-client.json",
+                                     paths.shortnotes_original() / "client_secret.json",
+                                     paths.PROJECT_ROOT / "deployment" / "client_secret.json")}
+    if not current or current in found_by_app or not Path(current).expanduser().is_file():
+        os.environ["SHEETS_BRIDGE_CLIENT_SECRET"] = str(path)
+    reset()
 
 
 def snapshot() -> dict:

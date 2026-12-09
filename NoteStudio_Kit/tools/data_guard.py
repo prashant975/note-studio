@@ -98,11 +98,16 @@ ENGINE_COPIES = {
         "allowed": {
             "sheets_bridge/google_auth.py": "native credential protection and browser-owned OAuth popup; retain domain and allowlist gates",
             "sheets_bridge/web_oauth.py": "explicit Web registration support with PKCE and state-checked loopback callback",
-            "tests/test_sheets_bridge.py": "OAuth tests use synthetic registration JSON when selecting Desktop/Web flow",
+            "tests/test_sheets_bridge.py": "OAuth tests use synthetic registration JSON when selecting Desktop/Web flow; "
+                                           "per-token pass test clears the 2026-11-18 kit's _sessions via sign-out "
+                                           "(the kit has no reset_session) and fakes the 2026-12-04 kit's _http_post; "
+                                           "pw_openai's timeout wrapper passes that kit's retry_network= on",
             "sheets_bridge/auth_session.py": "optional browser-owned popup; preserve standalone login defaults; "
                                              "sign-out clears pw-app-kit 2026-11-18's per-token passes",
             "pw_access.py": "pw-app-kit 2026-12-04 (kit file 2026-11-27.1; owner, 7 December 2026); only APP_NAME kept",
-            "sheets_bridge/pw_openai.py": "no timeout to the 2026-11-18 kit's gpt_generate, which rejects one",
+            "sheets_bridge/pw_openai.py": "no timeout= to the kit's gpt_generate (2026-11-18 and 2026-12-04 kits), "
+                                          "which rejects one; the caller's limit reaches its _post through a "
+                                          "context variable (20 Nov 2026), other _post arguments passed on",
             "sheets_bridge/macos_credentials.py": "native macOS Keychain encryption adapter",
             "sheets_bridge/windows_credentials.py": "DPAPI sidecars protect new sign-ins while preserving legacy shared files",
             "notesbot/categories.py": "category list read from the packs; labels/prompt_block/fingerprint byte-identical",
@@ -131,8 +136,19 @@ ENGINE_COPIES = {
             "src/prompt_builder.py": "append-only 'extra instructions' hook",
             "src/pw_auth.py": "token from the Studio (environment) instead of Streamlit",
             "pw_access.py": "pw-app-kit 2026-12-04 (kit file 2026-11-27.1; owner, 7 December 2026); only APP_NAME kept",
-            "src/ai_client.py": "no timeout to the 2026-11-18 kit's gemini_generate, which rejects one",
-            "src/model_router.py": "no timeout to the 2026-11-18 kit's gemini_generate (model probe)",
+            "src/ai_client.py": "no timeout= to the kit's gemini_generate (2026-11-18 and 2026-12-04 kits), which "
+                                "rejects one; kit_call carries GEMINI_REQUEST_TIMEOUT_SECONDS to its _post "
+                                "(20 Nov 2026), other _post arguments passed on",
+            "src/model_router.py": "model probe through ai_client.kit_call, so its 20 s limit still applies "
+                                   "with the 2026-11-18 and 2026-12-04 kits",
+            "app.py": "2026-11-18 kit call sites: sign-out clears its per-token _sessions; diagnostics read "
+                      "PROXY_BASE_URL (no _invalidate_session/proxy_base_url in that kit)",
+            "tests/test_pw_kit_contract.py": "kit contract pinned to pw-app-kit 2026-11-18 (owner's decision, "
+                                             "19 Nov 2026) instead of the earlier root client's divergences; "
+                                             "2026-12-04 kit: fakes its _http_post, so no test reaches the proxy",
+            "tests/test_auth_refresh.py": "state reset and 401-retry expectations for pw-app-kit 2026-11-18 "
+                                          "(no set_token_provider, force= or 'expired'); 2026-12-04 kit: "
+                                          "fakes its _http_post",
         },
         "protected": ["prompts/*"],
     },

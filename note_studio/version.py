@@ -25,14 +25,21 @@ EDITION = str(_release().get("edition") or "full")
 
 
 def setup_name(edition: str | None = None, mac: bool = False) -> str:
-    """The release file's name before _<version>: NoteCraft_Setup[_NoUPSC...] (.exe, Windows)
-    or NoteCraft_Mac[_NoUPSC...] (.zip of NoteCraft.app). Each edition has its own."""
+    """The release file's name before _<version>.
+
+    Windows: NoteCraft_Setup for every edition, as QBG One's QBG_Studio_Setup_<version>.exe.
+    The owner, 9 December 2026: the UPSC part is never put in the installer, and the
+    installer's name does not say what is left out.
+    Mac: NoteCraft_Mac[_NoUPSC...] (.zip of NoteCraft.app), each edition its own, so the
+    installed Mac apps keep finding their updates."""
     edition = edition or EDITION
     suffixes = {"full": "", "noupsc": "_NoUPSC", "nopwbooks": "_NoPWBooks",
                 "noupsc-nopwbooks": "_NoUPSC_NoPWBooks"}
     if edition not in suffixes:
         raise ValueError(f"Unknown NoteCraft edition: {edition}")
-    return f"{brand.APP_NAME}_{'Mac' if mac else 'Setup'}" + suffixes[edition]
+    if not mac:
+        return f"{brand.APP_NAME}_Setup"
+    return f"{brand.APP_NAME}_Mac" + suffixes[edition]
 
 
 def mac_app_root(executable: str | None = None) -> Path | None:

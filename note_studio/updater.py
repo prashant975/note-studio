@@ -62,9 +62,10 @@ STATE = "update_state"
 ERROR = "update_error"
 LAUNCHER = f"{brand.APP_NAME}.exe"
 # The Mac app (NoteCraft.app) updates from NoteCraft_Mac[_edition]_<version>.zip, a zip of the
-# whole app; Windows from NoteCraft_Setup[_edition]_<version>.exe. Neither ever picks the other's.
+# whole app; Windows from NoteCraft_Setup_<version>.exe (one name since 9 Dec 2026: the UPSC part
+# is never in the Windows installer and its name does not say so). Neither picks the other's.
 MAC = MAC_APP
-SETUP = setup_name(mac=MAC)                  # each edition has its own names
+SETUP = setup_name(mac=MAC)                  # each Mac edition has its own names
 KIND = ".zip" if MAC else ".exe"
 MAGIC = b"PK" if MAC else b"MZ"              # the first bytes of a zip / a Windows program
 MAX_BYTES = 2000 * 1024 * 1024               # the engines' libraries make NoteCraft larger than QBG

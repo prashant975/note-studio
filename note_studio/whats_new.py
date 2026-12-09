@@ -16,6 +16,7 @@ import time
 import uuid
 
 from . import db
+from .brand import APP_NAME as APP
 from .version import EDITION, MAC_APP
 
 SHOWINGS = 2
@@ -99,6 +100,18 @@ TOURS = [
              text="New notes: choose Google Doc with tabs and paste the final notes' Google Doc links. Each becomes an editable Google Doc in your Drive with the PW logo and watermark. Every word stays the source's; every tab is checked word for word. Uses PW AI credit."),
         dict(title="From a sheet", href="/automation#gdocs", icon="sheet",
              text="Sheet automation → Google Docs from a sheet: paste the sheet tab's link, press Check rows (free), then Make Google Docs. Each made Doc's link is written into its row's \"Google Doc (B.Sc. style)\" column; rows that already have one are skipped."),
+    ]),
+    dict(id="2026-11-20-signin-first", title="Sign-in comes first", steps=[
+        dict(title="Same Google sign-in as QBG One", href="/signin", icon="key",
+             text=f"{APP} now signs in through the same Google app as QBG One, so Google no longer shows an "
+                  "'unverified app' warning. Sign in once more with your @pw.live account after this update."),
+        dict(title="Starts on sign-in", href="/signin", icon="key",
+             text=f"{APP} now opens on its sign-in page. Already signed in? It goes straight on to your work. "
+                  "Sign in with Google opens one Google window in this browser."),
+        dict(title="Set up sign-in from the app", href="/settings", icon="shield",
+             text="On a computer where Google sign-in is not set up yet, choose the registration file your "
+                  f"administrator gives you under Settings → Sign-in. {APP} keeps it protected for your account; "
+                  "nothing is copied into hidden folders."),
     ]),
     dict(id="2026-11-04-nursing-pw-logo", title="PW logo on Nursing notes", steps=[
         dict(title="PW logo and watermark", href="/new", icon="file-text",

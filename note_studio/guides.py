@@ -126,10 +126,20 @@ GUIDES = {
             "The full check needs your account in the QC tool's column of the PW whitelist (upsc_file_QC).",
         ],
     },
+    "/signin": {
+        "title": "How sign-in works",
+        "steps": [
+            f"{APP} opens here. Already signed in? It goes straight on to your work.",
+            "Sign in with Google opens one Google window in this browser; use your @pw.live account.",
+            "Google sign-in not set up on this computer yet? Choose the registration file your administrator "
+            f"gives you, then sign in. {APP} keeps it protected for your account.",
+        ],
+    },
     "/settings": {
         "title": "How Settings works",
         "steps": [
-            f"Sign-in: choose once whether {APP} uses the old Short Notes app's sheets and sign-in, then sign in.",
+            f"Sign-in: choose once whether {APP} uses the old Short Notes app's sheets and sign-in, then sign in. "
+            "On a computer without Google sign-in set up, choose the registration file your administrator gives you.",
             "AI models: the first model makes the notes. A gateway budget failure stops hand-drawn notes; ask the administrator to renew it.",
             "Categories: add a new exam, write its rules in plain sentences, check it, or switch it off. "
             "For B.Sc.-style notes, add or remove the PW logo and watermark per category, take the header name and "

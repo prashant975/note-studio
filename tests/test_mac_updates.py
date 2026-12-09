@@ -66,8 +66,11 @@ class Reply:
 
 # ------------------------------------------------------------------ names and folders
 def test_each_edition_and_the_mac_have_their_own_update_names():
+    # Windows: one name for every edition since 9 December 2026 (the owner: the UPSC part is
+    # never in the installer and its name does not say so). The Mac keeps its edition names.
     assert version.setup_name("full") == "NoteCraft_Setup"
-    assert version.setup_name("noupsc") == "NoteCraft_Setup_NoUPSC"
+    assert version.setup_name("noupsc") == "NoteCraft_Setup"
+    assert version.setup_name("noupsc-nopwbooks") == "NoteCraft_Setup"
     assert version.setup_name("full", mac=True) == "NoteCraft_Mac"
     assert version.setup_name("noupsc", mac=True) == "NoteCraft_Mac_NoUPSC"
 
@@ -145,8 +148,9 @@ def test_a_mac_build_never_removes_an_app_that_is_open(tmp_path):
 # ------------------------------------------------------- one folder for Mac and Windows (as Doubt Desk)
 TEAM_FOLDER_FILES = [
     {"id": "wf", "name": f"NoteCraft_Setup_{NEW}.exe", "sha256Checksum": "a"},
-    {"id": "wn", "name": f"NoteCraft_Setup_NoUPSC_{NEW}.exe", "sha256Checksum": "b"},
-    {"id": "wt", "name": f"NoteCraft_Setup_NoUPSC_{NEW}.txt"},
+    {"id": "wt", "name": f"NoteCraft_Setup_{NEW}.txt"},
+    {"id": "wn", "name": f"NoteCraft_Setup_NoUPSC_{NEW}.exe", "sha256Checksum": "b"},   # named as before 9 Dec
+    {"id": "wo", "name": f"NoteCraft_Setup_NoUPSC_{NEW}.txt"},
     {"id": "mn", "name": f"NoteCraft_Mac_NoUPSC_{NEW}.zip", "sha256Checksum": "c"},
     {"id": "mt", "name": f"NoteCraft_Mac_NoUPSC_{NEW}.txt"},
 ]
@@ -158,7 +162,7 @@ def test_mac_and_windows_updates_share_one_folder_each_taking_its_own(mac, monke
     windows = version.setup_name("noupsc")
     monkeypatch.setattr(updater, "_NAME", updater.name_pattern(windows, ".exe"))
     monkeypatch.setattr(updater, "_NOTES", updater.name_pattern(windows, ".txt"))
-    assert [(r["file_id"], r["notes_file"]) for r in updater.parse_files(TEAM_FOLDER_FILES)] == [("wn", "wt")]
+    assert [(r["file_id"], r["notes_file"]) for r in updater.parse_files(TEAM_FOLDER_FILES)] == [("wf", "wt")]
 
 
 def test_the_mac_app_reads_the_team_folder_the_windows_installer_reads(tmp_path):

@@ -3,6 +3,7 @@
 {% block body %}
 <div data-auth-start data-auth-ready=".chip.ok" data-auth-next="/">
 <h1>Sign in to {{ brand.APP_NAME }}</h1>
+{% set signin_next = "/signin" %}
 {% include "_signin_card.html" %}
 </div>
 {% endblock %}
