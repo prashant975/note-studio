@@ -1,10 +1,12 @@
 """Google Doc (tabs) source and writer: literal content, order, and exact request ranges. Offline."""
 import io
+import zipfile
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
-from note_studio.typeset import gdoc_source, gdoc_writer, source
+from note_studio.typeset import gdoc_make, gdoc_source, gdoc_writer, source
 
 
 def png(colour="navy", size=(40, 30)):
@@ -112,6 +114,59 @@ def test_unreadable_content_fails_before_any_ai_call(tmp_path, element, words):
     tab["documentTab"]["body"]["content"].append(para(element))
     with pytest.raises(source.SourceError, match=words):
         gdoc_source.extract(gdoc_source.all_tabs(document(tab))[0], tmp_path, lambda uri: png())
+
+
+def test_word_export_keeps_editable_equations_in_paragraphs_and_tables(tmp_path, monkeypatch):
+    formula = """<m:oMath>
+      <m:sSub><m:e><m:r><m:t>T</m:t></m:r></m:e><m:sub><m:r><m:t>E</m:t></m:r></m:sub></m:sSub>
+      <m:r><m:t>=</m:t></m:r>
+      <m:f><m:num><m:r><m:t>O+4M+P</m:t></m:r></m:num><m:den><m:r><m:t>6</m:t></m:r></m:den></m:f>
+    </m:oMath>"""
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as package:
+        package.writestr("word/document.xml", f'<doc xmlns:m="{gdoc_source._M[1:-1]}">{formula * 3}</doc>')
+    placeholders = {"equation": {}}
+    single = para(run("  🫀 "), placeholders, run("\n"))
+    boxed = {"table": {"tableRows": [{"tableCells": [cell(para(placeholders))]}]}}
+    table = {"table": {"tableRows": [{"tableCells": [cell(para(run("🫀")), para(placeholders)),
+                                                    cell(para(run("A note")))]}]}}
+    tab = {"tabProperties": {"tabId": "t.math", "title": "Formulas"},
+           "documentTab": {"body": {"content": [single, boxed, table]}}}
+    monkeypatch.setattr(gdoc_source, "fetch", lambda *_: document(tab))
+
+    def get(url, **_):
+        assert url.endswith("format=docx&id=source&tab=t.math")
+        return SimpleNamespace(status_code=200, content=data.getvalue())
+
+    google = SimpleNamespace(docs=object(), authorized=SimpleNamespace(get=get))
+    _, tabs = gdoc_make.read_source(google, "source", tmp_path, lambda *_: None)
+    blocks = tabs[0]["doc"]["blocks"]
+    assert blocks[0]["text"] == "🫀 TE=(O+4M+P)/6"
+    assert blocks[0]["scripts"] == [[4, 5, "SUBSCRIPT"]]
+    assert blocks[1]["parts"] == ["TE=(O+4M+P)/6"]
+    assert blocks[1]["part_scripts"] == [[[1, 2, "SUBSCRIPT"]]]
+    assert blocks[2]["columns"] == ["🫀\nTE=(O+4M+P)/6", "A note"]
+    assert blocks[2]["cell_scripts"] == [[[[4, 5, "SUBSCRIPT"]], []]]
+    requests = gdoc_writer.tab_requests(blocks, "t.math", lambda _: "")
+    baseline_styles = [r["updateTextStyle"]["textStyle"]["baselineOffset"] for r in requests
+                       if r.get("updateTextStyle", {}).get("fields") == "baselineOffset"]
+    assert baseline_styles == ["SUBSCRIPT"] * 3
+
+
+def test_empty_exported_details_do_not_hide_unreadable_objects(tmp_path):
+    picture = image_object(uri="")
+    tab = nursing_tab()
+    tab["documentTab"]["inlineObjects"]["img1"] = picture
+    tab = gdoc_source.all_tabs(document(tab))[0]
+    with pytest.raises(source.SourceError, match="without a readable picture"):
+        gdoc_source.extract(tab, tmp_path, lambda uri: png())
+    with pytest.raises(source.SourceError, match="empty picture count"):
+        gdoc_source.extract(tab, tmp_path, lambda uri: png(), blank_pictures=2)
+    _, manifest = gdoc_source.extract(tab, tmp_path, lambda uri: png(), blank_pictures=1)
+    assert manifest["counts"]["images"] == 0
+    assert manifest["attention"][0].startswith("Omitted 1 empty picture")
+    with pytest.raises(source.SourceError, match="equation count"):
+        gdoc_source.extract(tab, tmp_path, lambda uri: png(), blank_pictures=1, equations=[("x", [])])
 
 
 def test_a_drawing_fails_instead_of_being_dropped(tmp_path):
@@ -318,6 +373,16 @@ def test_simple_dollar_notation_is_shown_with_real_scripts_and_spans_follow():
     assert shown["text"] == "Stores Ca2+ in bone" and shown["spans"] == [[12, 16, {"bold": True}]]
     units = [{"texts": ["Stores $Ca^{2+}$ in bone"]}]
     assert gdoc_writer.verify([block], units, {"paragraphs": ["Stores Ca2+ in bone"], "pictures": 0, "tables": 0}) == []
+
+
+def test_native_scripts_survive_formatting_alongside_dollar_notation():
+    legacy = "$Ca^{2+}$"
+    block = text("g1", legacy + " and H2O")
+    block["scripts"] = [[len(legacy) + 6, len(legacy) + 7, "SUBSCRIPT"]]
+    for variant in (block, {**block, "kind": "source_box", "parts": [block["text"]]}):
+        shown = gdoc_writer._with_math(variant)
+        scripts = shown["scripts"] if shown["kind"] == "source_text" else shown["part_scripts"][0]
+        assert {(s, e, style) for s, e, style in scripts} == {(10, 11, "SUBSCRIPT"), (2, 4, "SUPERSCRIPT")}
 
 
 def test_bold_inside_a_sentence_is_a_navy_key_term_but_a_lead_label_stays_black():

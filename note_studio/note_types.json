@@ -7,7 +7,8 @@
     "pw_books": {"runs": "child_process", "copy": "engines/pw_books", "label": "PW Books handwritten"},
     "notes_qc": {"runs": "child_process", "copy": "engines/notes_qc", "label": "Notes check"},
     "typeset": {"runs": "in_process", "copy": "", "code": "note_studio/typeset", "label": "Typeset notes"},
-    "audio": {"runs": "in_process", "copy": "", "code": "note_studio/audio", "label": "Audio notes"}
+    "audio": {"runs": "in_process", "copy": "", "code": "note_studio/audio", "label": "Audio notes"},
+    "answers": {"runs": "in_process", "copy": "", "code": "note_studio/answers", "label": "Solved answer copies"}
   },
   "types": [
     {
@@ -187,7 +188,25 @@
                         "hint": "Optional. Plain commands, e.g. \"Spend more time on the numericals\". The team's prompt itself stays as it is."}},
      "models": {"notes": ["gemini-3.7-flash"], "qc": ["gemini-3.7-flash"],
                 "voice": ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]},
-     "revision": "audio-notes-v1"}
+     "revision": "audio-notes-v1"},
+    {"id": "answer_copy", "label": "Solved answer copy (Word)", "engine": "answers", "status": "ready",
+     "summary": "A question paper (PDF or Word) becomes a solved answer copy in Word, every question answered in the paper's language; an answer key you add is followed exactly, and diagrams come from your file or are drawn by PW AI.",
+     "you_get": "<board>_Class<n>_<Subject>_<code>_Answer_Copy.docx in the PW answer-copy format, and a quality report",
+     "inputs": ["paper_upload"], "outputs": ["docx"], "languages": ["auto", "english", "hindi", "sanskrit"],
+     "max_file_mb": 100,
+     "options": {
+       "paper_title": {"type": "text", "label": "Title on the copy", "max": 160,
+                       "hint": "Optional, e.g. \"SCIENCE — CBSE CLASS 10 · 2025 · Code No. 31/1/1\". Read from the paper when empty."},
+       "diagrams": {"type": "choice", "label": "Diagrams", "default": "draw",
+                    "choices": {"draw": "From your file, else drawn by PW AI (checked)",
+                                "box": "From your file, else a labelled box for the team"},
+                    "hint": "A diagram in the paper or the answer key is always used first. PW AI's drawings are checked for their labels; one that fails becomes a labelled box."},
+       "logo": {"type": "bool", "label": "PW logo in the header", "default": true, "advanced": true},
+       "instructions": {"type": "textarea", "label": "Extra instructions for this paper", "max": 1000, "advanced": true,
+                        "hint": "Optional. Plain commands, e.g. \"Show the mark split for every 5-mark answer\". An uploaded answer key still wins."}},
+     "models": {"paper": ["gemini-3.7-flash"], "notes": ["gemini-3.7-flash"], "qc": ["gemini-3.7-flash"],
+                "figures": ["gemini-3.1-flash-image", "gemini-2.5-flash-image"]},
+     "revision": "answer-copy-v1"}
   ],
   "tools": [
     {"id": "notes_qc", "label": "Check notes", "engine": "notes_qc", "status": "ready",

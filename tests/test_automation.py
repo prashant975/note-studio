@@ -209,7 +209,7 @@ def test_stop_after_this_row(client, setup, monkeypatch):
         if auto.current_run_id():
             break
         time.sleep(0.02)
-    assert "Stop after this row" in client.get("/automation/live").text
+    assert "Stop after the rows being made" in client.get("/automation/live").text
     client.post("/automation/stop")
     assert job_queue.held() == "stop"                 # nothing new starts over the operator's Stop
     gate.set()

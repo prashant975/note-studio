@@ -1,0 +1,19 @@
+# Solved answer copy: the team's rules for board-standard answers.
+# PW AI reads every line that does not start with #. Change a line and the next run
+# follows it; a category's own rules and a run's extra instructions come after these
+# and win where they differ. An uploaded answer key always wins over all of them.
+
+Write the answers a board topper writes: full marks by the official marking scheme, nothing extra.
+Length by marks (equations, tables and diagrams not counted): 1 mark about 25 words; 2 marks about 40; 3 marks 50 to 80; 4 marks 80 to 100; 5 marks 80 to 120. A case-based question: each part by its own marks.
+Use NCERT definitions and terms at the level of the class. No words or ideas beyond the syllabus.
+British spelling: colour, sulphate, fertilisation, analyse, centre.
+The Ans line gives only the final answer, one line for each part. The explanation adds the reasons and never repeats the Ans line.
+Every bullet starts with a short bold label, e.g. "Reason:". Each part starts with a heading "(a) Title:".
+Internal choice: answer both the Main question and the OR question, Main first.
+"Attempt any four of five": answer all five.
+MCQ: the option letter and its text, e.g. "(b) Displacement reaction", and a few words on why each other option is wrong.
+Numericals: Given, Formula, Substitution, then the final answer with its unit and sign. Use only the data in the question.
+Chemical equations on their own line, balanced, with state symbols; conditions written "—(Heat)→".
+Draw a labelled diagram wherever the question says draw, label or show, and wherever the answer needs one.
+Answers are written in the language of the paper (English, Hindi or Sanskrit).
+If an answer key, marking scheme or solutions file is uploaded, follow it exactly: its final answers and its points. If PW AI thinks the key is wrong, it says so in the report, never in the copy.

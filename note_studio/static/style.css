@@ -575,6 +575,7 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--c-brand); 
 .dropzone:hover, .dropzone.over { border-color: var(--c-brand); background: var(--c-brand-soft); }
 .dropzone.has-files { border-style: solid; border-color: var(--c-brand-line); background: #fbf9ff; }
 .dropzone input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.dropzone + .dropzone { margin-top: var(--s-3); }      /* the answer copy: the paper, then its answer key */
 .dz-ico { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--c-surface); color: var(--c-brand-text); box-shadow: var(--sh-1); }
 .dz-main { font-weight: 600; }
 .dz-main u { color: var(--c-brand-text); text-decoration-thickness: 1px; }
@@ -662,6 +663,13 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--c-brand); 
 .check-lines li.ok .ico { color: var(--c-ok); }
 .check-lines li.bad { color: var(--c-danger); }
 .card > .ft.log-box { display: block; }
+/* Answer copies: the checks that need a look, and all checks folded. */
+.check-look { margin: var(--s-2) 0 0; padding-left: 18px; font-size: var(--t-13); display: flex; flex-direction: column; gap: 4px; }
+.card > .bd.checks-box { display: block; }
+.checks-box summary { cursor: pointer; color: var(--c-text-2); }
+.check-list { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: var(--t-13); }
+.check-list li { line-height: 1.5; }
+.check-list li .small { color: var(--c-text-2); }
 .log-box summary { cursor: pointer; color: var(--c-text-2); }
 pre.log { margin: var(--s-3) 0 0; padding: var(--s-3); max-height: 320px; overflow: auto; border-radius: var(--r); background: #17171a; color: #e7e7ea;
   font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }

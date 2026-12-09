@@ -38,10 +38,11 @@ def _prepare() -> None:
     settings_store.apply_engine_environment()
     old_app.adopt_default()
     old_app.apply_environment()
-    from . import automation_languages, automation_links, shortnotes_extensions
+    from . import automation_languages, automation_links, automation_parallel, shortnotes_extensions
     shortnotes_extensions.install()
     automation_links.install()
     automation_languages.install()
+    automation_parallel.install()
 
 
 @asynccontextmanager

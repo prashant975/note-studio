@@ -1,0 +1,443 @@
+"""The shapes every part of the solved answer copy agrees on (the contract).
+
+A question paper (PDF or Word), and optionally an answer key / marking scheme /
+solutions file, become a Word "Solved Answer Copy" in the fixed format of the team's
+reference (SPEC.md in this folder). The parts, each in its own module:
+
+    sources.py      the uploads -> Source (PDF or Word: pages, text, pictures, AI parts)  free
+    paper.py        Source(s) -> PAPER dict (+ KEY dict when answers were uploaded)        stage "paper"
+    answer.py       PAPER (+ KEY) -> COPY dict: every question answered, section by section  stage "notes"
+    checks.py       COPY against PAPER/KEY: local checks, then one AI re-check                stage "qc"
+    chem.py         chemical equation balancing (atoms and charges), used by checks           free
+    figures.py      each FIGURE request -> a picture: cut from the uploaded file, else drawn
+                    by PW AI and label-checked, else a labelled box                          stage "figures" (+ "qc")
+    docx_writer.py  COPY + pictures -> the .docx in the reference format                     free
+    ../engines/answers.py   runs the steps, saves and reuses each step's work, the report
+    ../answer_service.py    the New notes form, the run, Try again
+
+Everything here is plain JSON-able dicts, so each step's work is saved to the run folder
+and reused by Try again. Text inside the dicts uses the INLINE MARKUP below; runs()
+turns it into Word runs, plain() into plain text for counting and checking.
+
+---------------------------------------------------------------------------- PAPER
+PAPER = {
+  "board": "CBSE", "class": "10", "subject": "Science", "code": "31/1/1",
+  "year": "2025",                    # "" when the paper does not say
+  "set": "",                         # e.g. "Set 1", "" when none
+  "time": "3 hours", "max_marks": 80,
+  "language": "english",             # the language the answers are written in (see LANGUAGES)
+  "sections": [{"id": "A", "title": "SECTION A", "note": "Questions 1-20 carry 1 mark each."}],
+  "questions": [QUESTION, ...],      # in paper order
+  "has_answers": False,              # the paper file itself holds solutions (a solved paper)
+  "read_findings": [],               # findings from cleaning the read (repeated or unnumbered questions)
+}
+QUESTION = {
+  "number": "5",                     # as printed: "5", "36", "12A" (string)
+  "section": "A",
+  "marks": 1,                        # number (int or float); a case question's total
+  "marks_text": "1 Mark",            # how the copy prints it: "1 Mark", "1 × 4 = 4 Marks", "5 Marks"
+  "kind": "mcq",                     # one of KINDS
+  "text": "Which of the following ...",   # the question in the answer language, INLINE MARKUP allowed
+  "options": [{"letter": "a", "text": "..."}],          # MCQ / assertion-reason; [] otherwise
+  "parts": [{"label": "(a)", "text": "...", "marks": 1}],  # sub-parts; [] when none
+  "choose": "",                      # e.g. "Attempt any four of (a) to (e)"; "" when all
+  "choose_count": 0,                 # how many parts a student answers (0 when all)
+  "or": None,                        # the internal choice: {"text", "options", "parts", "figure", "asks_diagram"} or None
+  "figure": None,                    # the question's own figure: REF or None (helps answering only)
+  "asks_diagram": False,             # "draw / label / show with a diagram"
+  "page": 3,                         # 1-based page of the paper where it starts (0 when unknown)
+}
+
+---------------------------------------------------------------------------- KEY
+An uploaded answer key, marking scheme or solutions file (or the answers inside a solved
+paper). The copy FOLLOWS IT EXACTLY: the final answers (option letters, values, the
+points) are the key's. Where PW AI thinks the key is wrong, the report says so; the key's
+answer is still the one printed.
+KEY = {
+  "kind": "solutions",               # answer_key (final answers only) | marking_scheme | solutions
+  "code": "31/1/1",                  # "" when it does not say; checked against PAPER["code"]
+  "file": "key",                     # "key" (uploaded; replaces the paper's own answers) | "paper" (a solved paper)
+  "answers": {"5": KEY_ANSWER, ...}, # by question number as printed
+}
+KEY_ANSWER = {
+  "answer": "(b) Displacement reaction",   # the final answer, INLINE MARKUP allowed
+  "points": ["...", "..."],                # value points / worked steps, in the key's words ([] when none)
+  "or_answer": "", "or_points": [],        # the internal choice's answer, when the key has it
+  "figures": [REF, ...],                   # diagrams the key itself draws for this answer
+}
+
+---------------------------------------------------------------------------- REF
+Where a picture is in an uploaded file:
+REF = {"file": "paper" | "key", "page": 4, "box": [x0, y0, x1, y1]}   # PDF: box in 0-1000 of the page
+REF = {"file": "paper" | "key", "image": 3}                           # Word: Source.pictures[*].index (from 1)
+
+---------------------------------------------------------------------------- COPY
+What the Word file shows; docx_writer.build() writes exactly this.
+COPY = {
+  "header": "CBSE Class 10 · Science · Code No. 31/1/1",        # header line, bold 10 pt, centred
+  "title": "SCIENCE — CBSE CLASS 10 · 2025 · Code No. 31/1/1",  # bold 15 pt, centred
+  "subtitle": "Solved Answer Copy",                              # navy 12 pt, centred
+  "meta": "Time: 3 hours · Max. Marks: 80",                     # navy 12 pt, centred; "" leaves it out
+  "language": "english",
+  "sections": [{"heading": "SECTION — A", "questions": [COPY_QUESTION, ...]}],
+  "figures": {"f1": FIGURE, ...},                                 # every figure block's id is here
+}
+COPY_QUESTION = {
+  "number": "5",
+  "suffix": "",                      # "" | " (Main & OR)" | " (a) to (d)"  (printed after "Q.5")
+  "marks": "1 Mark",                 # printed in brackets: "[1 Mark]"
+  "ans": ["(b) Displacement reaction"],   # the Ans block: final answer(s) only, one line per
+                                     # sub-part; internal choice always ["Main: ...", "OR: ..."]
+  "blocks": [BLOCK, ...],            # the explanation (adds reasons; never repeats the Ans text)
+}
+BLOCK is one of (INLINE MARKUP in every "text"/"label"/"cells"):
+  {"type": "subhead", "text": "(a) Tyndall Effect:"}               # bold navy, ends with ":"
+  {"type": "bullet", "label": "Definition:", "text": "..."}         # "• " + bold label + text
+  {"type": "step", "marker": "1.", "label": "Given:", "text": "..."}  # numbered/lettered item
+  {"type": "equation", "text": "Zn(s) + CuSO_4(aq) → ZnSO_4(aq) + Cu(s)"}   # centred line
+  {"type": "final", "text": "∴ v = −37.5 cm; m = −1.5"}             # a numerical's bold final answer
+  {"type": "text", "text": "..."}                                   # a plain paragraph (letters, essays)
+  {"type": "table", "rows": [["Basis", "Acids", "Bases"], ["Taste", "Sour", "Bitter"]], "header": True}
+  {"type": "figure", "id": "f1"}                                    # a picture from COPY["figures"]
+  {"type": "or"}                                                    # the "— OR —" line
+FIGURE = {
+  "kind": "biology",                 # one of FIGURE_KINDS
+  "description": "Human respiratory system, front view, NCERT style",   # what to draw (for PW AI)
+  "labels": ["Nasal passage", "Trachea", "Bronchus", "Lungs", "Diaphragm"],
+  "caption": "Fig. 1: Human respiratory system",   # printed under the picture
+  "ref": None,                       # REF when the uploaded file already has this diagram
+  "question": "27",                  # the question it belongs to
+}
+FIGURE_RESULT (figures.resolve) = {
+  "id": "f1", "source": "file" | "ai" | "box",
+  "path": "/run/figures/f1.png" | "",   # "" for a box
+  "width_cm": 9.0,                   # how wide to print it (8-14 cm; small structures less)
+  "problems": [],                    # plain words: what the label check found, why it is a box
+  "cost_inr": 0.0,
+}
+
+---------------------------------------------------------------------------- INLINE MARKUP
+  **bold**                    bold (sub/superscripts inside stay bold)
+  H_2O, x_1, v_0, _{max}      subscript: "_" + digits, one letter, or {braces}
+  x^2, Na^+, SO_4^{2-}, ^{235}U   superscript: "^" + digits (an optional sign after them), a sign, one letter, or {braces}
+  [[MATH_INLINE: \\frac{a}{b}]]     inline maths, made a native Word equation (equation_kit)
+  [[MATH_BLOCK: x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}]]   display maths (an equation block's whole text)
+  "-" inside a sub/superscript prints as U+2212. "__" (two or more underscores) stays as written (a blank).
+Use Unicode for arrows and symbols: → ⇌ ↑ ↓ ∴ × ÷ ° Ω Δ λ μ π √ ≤ ≥ ≠ ±. Reaction conditions: "—(Heat)→".
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+REVISION = "answer-copy-v1"
+LANGUAGES = ("english", "hindi", "sanskrit")
+KINDS = ("mcq", "assertion_reason", "very_short", "short", "long", "case", "numerical", "map", "other")
+FIGURE_KINDS = ("biology", "apparatus", "ray", "circuit", "graph", "chemistry_structure", "maths", "map", "other")
+BLOCK_TYPES = ("subhead", "bullet", "step", "equation", "final", "text", "table", "figure", "or")
+NAVY_HEX, BLACK_HEX = "1F3A93", "000000"
+MINUS = "−"
+
+
+class AnswerError(RuntimeError):
+    """A step that could not be done, in plain words for the run page. ``code``: failed |
+    source (an upload that cannot be used) | sign_in | budget (from typeset.ai)."""
+
+    def __init__(self, message: str, code: str = "failed"):
+        super().__init__(message)
+        self.code = code
+
+
+# --------------------------------------------------------------------------- inline markup
+@dataclass(frozen=True)
+class Run:
+    text: str
+    bold: bool = False
+    script: str = ""            # "" | "sub" | "sup"
+    math: str = ""              # "" | "inline" | "block": text is LaTeX for equation_kit
+
+
+_MATH = re.compile(r"\[\[MATH_(INLINE|BLOCK)\s*:\s*(.*?)\]\]", re.S)
+_SIGNS = "+-" + MINUS
+# A script: braces, or digits with an optional trailing sign (superscripts only), a lone sign, one letter.
+_SUB = re.compile(r"_(?:\{([^{}]*)\}|(\d+)|([A-Za-z]))")
+_SUP = re.compile(r"\^(?:\{([^{}]*)\}|(\d+[" + _SIGNS + r"]?)|([" + _SIGNS + r"])|([A-Za-z]))")
+_BLANK = re.compile(r"_{2,}")
+
+
+def _script_text(value: str) -> str:
+    return value.replace("-", MINUS)
+
+
+def _plain_runs(text: str, bold: bool) -> list[Run]:
+    """Scripts inside text that has no maths or bold markers."""
+    out: list[Run] = []
+    pos, buffer = 0, []
+    while pos < len(text):
+        blank = _BLANK.match(text, pos)
+        if blank:
+            buffer.append(blank.group(0))
+            pos = blank.end()
+            continue
+        char = text[pos]
+        found = None
+        if char == "_":
+            found = _SUB.match(text, pos)
+            script = "sub"
+        elif char == "^":
+            found = _SUP.match(text, pos)
+            script = "sup"
+        if found:
+            value = next(g for g in found.groups() if g is not None)
+            if buffer:
+                out.append(Run("".join(buffer), bold))
+                buffer = []
+            if value:
+                out.append(Run(_script_text(value), bold, script))
+            pos = found.end()
+            continue
+        buffer.append(char)
+        pos += 1
+    if buffer:
+        out.append(Run("".join(buffer), bold))
+    return out
+
+
+def runs(text: str, bold: bool = False) -> list[Run]:
+    """INLINE MARKUP -> Word runs, in order. ``bold`` makes every run bold (an Ans line);
+    **…** turns bold on inside otherwise regular text. Empty runs are dropped; neighbouring
+    runs of the same look are merged."""
+    out: list[Run] = []
+    pos = 0
+    text = str(text or "")
+    for found in _MATH.finditer(text):
+        out.extend(_bold_runs(text[pos:found.start()], bold))
+        latex = found.group(2).strip()
+        if latex:
+            out.append(Run(latex, bold, "", "block" if found.group(1) == "BLOCK" else "inline"))
+        pos = found.end()
+    out.extend(_bold_runs(text[pos:], bold))
+    merged: list[Run] = []
+    for run in out:
+        if not run.text:
+            continue
+        if merged and not run.math and not merged[-1].math and (merged[-1].bold, merged[-1].script) == (run.bold, run.script):
+            merged[-1] = Run(merged[-1].text + run.text, run.bold, run.script)
+        else:
+            merged.append(run)
+    return merged
+
+
+def _bold_runs(text: str, bold: bool) -> list[Run]:
+    out: list[Run] = []
+    for index, piece in enumerate(text.split("**")):
+        out.extend(_plain_runs(piece, bold or index % 2 == 1))
+    return out
+
+
+_SUB_DIGITS = str.maketrans("0123456789+-" + MINUS + "()", "₀₁₂₃₄₅₆₇₈₉₊₋₋₍₎")
+_SUP_DIGITS = str.maketrans("0123456789+-" + MINUS + "()", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁽⁾")
+
+
+def plain(text: str, scripts: str = "unicode") -> str:
+    """The text without markup: sub/superscripts as Unicode digits where they exist
+    (``scripts="flat"`` writes them on the line: H2O), maths as its LaTeX."""
+    pieces = []
+    for run in runs(text):
+        if run.script and scripts == "unicode":
+            table = _SUB_DIGITS if run.script == "sub" else _SUP_DIGITS
+            converted = run.text.translate(table)
+            pieces.append(converted)
+        else:
+            pieces.append(run.text)
+    return "".join(pieces)
+
+
+def words(text: str) -> int:
+    """Words a reader counts (maths and formulas count as one word each)."""
+    return len(re.findall(r"[^\W_]+(?:[’'\-][^\W_]+)*", plain(text, "flat"), flags=re.UNICODE))
+
+
+def block_text(block: dict) -> str:
+    """The marked-up text of one block, for checks and counting ("" for figure / or)."""
+    kind = block.get("type")
+    if kind == "table":
+        return "\n".join(" | ".join(str(c) for c in row) for row in block.get("rows") or [])
+    if kind in ("bullet", "step"):
+        return " ".join(str(block.get(k) or "") for k in ("marker", "label", "text") if block.get(k)).strip()
+    return str(block.get("text") or "")
+
+
+def question_words(question: dict) -> int:
+    """Words in a copy question's explanation (the Ans block not counted: it is the answer)."""
+    return sum(words(block_text(b)) for b in question.get("blocks") or [])
+
+
+# --------------------------------------------------------------------------- names
+_UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+
+
+def file_name(paper: dict) -> str:
+    """CBSE_Class10_Science_31-1-1_Answer_Copy.docx (parts the paper does not give are left out)."""
+    parts = [str(paper.get("board") or "").strip(),
+             f"Class{str(paper.get('class') or '').strip()}" if str(paper.get("class") or "").strip() else "",
+             str(paper.get("subject") or "").strip(),
+             str(paper.get("code") or "").strip().replace("/", "-"),
+             str(paper.get("year") or "").strip()]
+    stem = "_".join(re.sub(r"\s+", "_", _UNSAFE.sub("", p)) for p in parts if p)
+    return f"{(stem or 'Question_Paper')[:100]}_Answer_Copy.docx"
+
+
+def header_line(paper: dict) -> str:
+    """CBSE Class 10 · Science · Code No. 31/1/1"""
+    first = " ".join(p for p in (str(paper.get("board") or "").strip(),
+                                 f"Class {paper['class']}" if str(paper.get("class") or "").strip() else "") if p)
+    code = str(paper.get("code") or "").strip()
+    return " · ".join(p for p in (first, str(paper.get("subject") or "").strip(),
+                                  f"Code No. {code}" if code else "") if p)
+
+
+def title_line(paper: dict) -> str:
+    """SCIENCE — CBSE CLASS 10 · 2025 · Code No. 31/1/1"""
+    subject = str(paper.get("subject") or "Answer Copy").strip().upper()
+    board = " ".join(p for p in (str(paper.get("board") or "").strip().upper(),
+                                 f"CLASS {paper['class']}" if str(paper.get("class") or "").strip() else "") if p)
+    code = str(paper.get("code") or "").strip()
+    rest = " · ".join(p for p in (board, str(paper.get("year") or "").strip(),
+                                  str(paper.get("set") or "").strip(), f"Code No. {code}" if code else "") if p)
+    return f"{subject} — {rest}" if rest else subject
+
+
+def meta_line(paper: dict) -> str:
+    """Time: 3 hours · Max. Marks: 80 ("" when the paper gives neither)."""
+    parts = []
+    if str(paper.get("time") or "").strip():
+        parts.append(f"Time: {str(paper['time']).strip()}")
+    if paper.get("max_marks"):
+        marks = paper["max_marks"]
+        parts.append(f"Max. Marks: {int(marks) if float(marks).is_integer() else marks}")
+    return " · ".join(parts)
+
+
+def marks_text(marks) -> str:
+    """1 -> "1 Mark", 3 -> "3 Marks", 0.5 -> "½ Mark"."""
+    try:
+        value = float(marks)
+    except (TypeError, ValueError):
+        return str(marks or "").strip()
+    shown = {0.5: "½", 1.5: "1½", 2.5: "2½"}.get(value, str(int(value)) if value.is_integer() else str(value))
+    return f"{shown} Mark" if value <= 1 else f"{shown} Marks"
+
+
+def section_heading(section: dict) -> str:
+    """{"id": "A"} -> "SECTION — A"; a section without a letter keeps its own title, in capitals."""
+    ident = str(section.get("id") or "").strip()
+    if re.fullmatch(r"[A-Za-z]{1,2}|[IVX]{1,4}", ident):
+        return f"SECTION — {ident.upper()}"
+    return str(section.get("title") or ident or "ANSWERS").strip().upper()
+
+
+# --------------------------------------------------------------------------- checking shapes
+def validate_copy(copy: dict) -> list[str]:
+    """Shape problems in a COPY, in plain words ([] when it is sound). The writer refuses a
+    copy with problems; the answer step repairs or reports them before it gets there."""
+    problems: list[str] = []
+    figures = copy.get("figures") or {}
+    if not isinstance(figures, dict):
+        return ["The figures list is not readable."]
+    for key in ("header", "title", "subtitle"):
+        if not isinstance(copy.get(key), str):
+            problems.append(f"The copy has no {key}.")
+    sections = copy.get("sections")
+    if not isinstance(sections, list) or not sections:
+        return problems + ["The copy has no sections."]
+    seen = set()
+    for section in sections:
+        questions = section.get("questions") if isinstance(section, dict) else None
+        if not isinstance(questions, list) or not questions:
+            problems.append(f"{(section or {}).get('heading') or 'A section'} has no questions.")
+            continue
+        for question in questions:
+            number = str(question.get("number") or "").strip()
+            if not number:
+                problems.append("A question has no number.")
+                continue
+            if number in seen:
+                problems.append(f"Question {number} appears twice.")
+            seen.add(number)
+            ans = question.get("ans")
+            if not isinstance(ans, list) or not any(str(a).strip() for a in ans):
+                problems.append(f"Question {number} has no answer line.")
+            for block in question.get("blocks") or []:
+                kind = block.get("type") if isinstance(block, dict) else None
+                if kind not in BLOCK_TYPES:
+                    problems.append(f"Question {number} has a part of an unknown kind ({kind}).")
+                elif kind == "figure" and block.get("id") not in figures:
+                    problems.append(f"Question {number} shows a figure that is not in the figures list.")
+                elif kind == "table":
+                    rows = block.get("rows")
+                    if not isinstance(rows, list) or not rows or not all(isinstance(r, list) and r for r in rows):
+                        problems.append(f"Question {number} has a table with no rows.")
+                elif kind not in ("figure", "or", "table") and not str(block.get("text") or "").strip() \
+                        and not (kind in ("bullet", "step") and str(block.get("label") or "").strip()):
+                    problems.append(f"Question {number} has an empty {kind} line.")
+    for ident, figure in figures.items():
+        if not isinstance(figure, dict) or figure.get("kind") not in FIGURE_KINDS:
+            problems.append(f"Figure {ident} has no kind.")
+    return problems
+
+
+def copy_questions(copy: dict) -> list[dict]:
+    return [q for s in copy.get("sections") or [] for q in s.get("questions") or []]
+
+
+# A small, complete COPY: tests build from it, and it shows each block once.
+SAMPLE_COPY = {
+    "header": "CBSE Class 10 · Science · Code No. 31/1/1",
+    "title": "SCIENCE — CBSE CLASS 10 · 2025 · Code No. 31/1/1",
+    "subtitle": "Solved Answer Copy",
+    "meta": "Time: 3 hours · Max. Marks: 80",
+    "language": "english",
+    "sections": [
+        {"heading": "SECTION — A", "questions": [
+            {"number": "1", "suffix": "", "marks": "1 Mark",
+             "ans": ["(b) Displacement reaction"],
+             "blocks": [
+                 {"type": "bullet", "label": "Reason:", "text": "Zinc is **more reactive** than copper, so it "
+                                                               "displaces copper from CuSO_4 solution."},
+                 {"type": "equation", "text": "Zn(s) + CuSO_4(aq) → ZnSO_4(aq) + Cu(s)"},
+                 {"type": "bullet", "label": "Why not (a):", "text": "No two compounds exchange ions here."}]},
+            {"number": "2", "suffix": " (Main & OR)", "marks": "1 Mark",
+             "ans": ["Main: SO_4^{2-} (sulphate ion)", "OR: Cu^{2+} (copper(II) ion)"],
+             "blocks": [
+                 {"type": "subhead", "text": "Main Question — Sulphate Ion:"},
+                 {"type": "bullet", "label": "Charge:", "text": "It carries a charge of 2−, written SO_4^{2-}."},
+                 {"type": "or"},
+                 {"type": "subhead", "text": "OR Question — Copper Ion:"},
+                 {"type": "bullet", "label": "Charge:", "text": "Copper loses two electrons: Cu → Cu^{2+} + 2e^-."}]},
+        ]},
+        {"heading": "SECTION — B", "questions": [
+            {"number": "3", "suffix": "", "marks": "3 Marks",
+             "ans": ["v = −37.5 cm; m = −1.5 (real, inverted, magnified)"],
+             "blocks": [
+                 {"type": "step", "marker": "1.", "label": "Given:", "text": "u = −25 cm, f = −15 cm, h = 4 cm"},
+                 {"type": "step", "marker": "2.", "label": "Formula:",
+                  "text": "[[MATH_INLINE: \\frac{1}{v} + \\frac{1}{u} = \\frac{1}{f}]]"},
+                 {"type": "equation", "text": "[[MATH_BLOCK: \\frac{1}{v} = \\frac{1}{-15} - \\frac{1}{-25} = -\\frac{2}{75}]]"},
+                 {"type": "final", "text": "∴ v = −37.5 cm; m = −v/u = −1.5"},
+                 {"type": "figure", "id": "f1"}]},
+            {"number": "4", "suffix": "", "marks": "3 Marks",
+             "ans": ["Acids taste sour and turn blue litmus red; bases taste bitter and turn red litmus blue."],
+             "blocks": [
+                 {"type": "table", "header": True, "rows": [["Basis", "Acids", "Bases"],
+                                                            ["Taste", "Sour", "Bitter"],
+                                                            ["Litmus", "Blue → red", "Red → blue"]]},
+                 {"type": "text", "text": "Both conduct electricity in water because they give ions (H^+ or OH^-)."}]},
+        ]},
+    ],
+    "figures": {
+        "f1": {"kind": "ray", "description": "Concave mirror, object between F and C, image beyond C, real and inverted",
+               "labels": ["P", "F", "C", "Object", "Image"], "caption": "Fig. 1: Image formed by a concave mirror",
+               "ref": None, "question": "3"},
+    },
+}

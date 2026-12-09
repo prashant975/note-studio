@@ -1,5 +1,265 @@
 # Note Studio — Handoff (newest first)
 
+## Answer copy: logo + watermark, text on the lines, full-size fractions, bigger diagrams — 9 December 2026
+
+The user, with a Word screenshot of run 29's Q.2: "header paper code water mark / logo / fractions / equations
+correction / diagram enlarge", and "letters sit in the middle between the lines" ("etter bich line me a rhe h").
+All of it is in `answers/docx_writer.py` and `engines/answers.py`. The engine copies are unchanged.
+
+**Mac 2026.12.9.2 built (`--without upsc`) and installed** (21:45). The user: "build and install the mac app and
+push". It carries this and everything since 2026.12.9.1: Word + PDF downloads, run 29's fixes and the type
+card / form fix. Log: `_build/build_macos_20261209_2.log`.
+- No run was active. Sheet: "Nothing is running". Run 11's one item still marked running is left over from that
+  run, which failed on 25 Nov.
+- Database (SQLite backup) and categories copied to `~/NoteStudio_backups/*-before-install-20261209-214521`.
+- Quit by AppleScript (closed after 1 s), swapped by move, quarantine cleared, opened. It answered in 4 s as
+  2026.12.9.2 (Mac app).
+- Settings says "Signed in as prashant.kumar15@pw.live". Foundation offers the answer copy, the /new guide names
+  the watermark, and run 29 shows Try again.
+- The replaced 2026.12.9.1 app was deleted; `dist/` is empty.
+- Gates `before_install_20261209_2` → `after_install_20261209_2`: nothing lost, no original touched; only
+  `note_studio.db` changed. Drift: the known STOP, 0 changed.
+- Committed and pushed with this entry. Not published to the team folder: other Macs and Windows don't get
+  2026.12.9.2 until the zip is put there.
+
+- **Header:** it already carried the paper code ("CBSE Class 10 · Maths · Code No. 430/1/1") and stays as it is.
+  It gains the official PW corner logo and a faded PW watermark, both from `render.pw_logos()` (the NEET/JEE notes'
+  logos: shortnotes `center-logo.png`, faded to 0.1 by `pdf_branding`). The watermark is 124 mm, centred,
+  `behindDoc`, and drawn over the ruled sheet (relativeHeight 1 over 0). The Settings logo switch turns both off.
+- **Text on the lines:** Word sets the baseline 4.4 pt above the bottom of each 22 pt line. The ruled sheet
+  (`ruled_png(lift)`, cached) is now drawn higher, so each rule falls under the writing: 3.4 pt for Word, 8.5 pt
+  for the Google print.
+- **Maths ("equations correction"):**
+  - `prepare_latex`: `\text{Mode}`, `\mathrm`, `\operatorname`… and words like cm, HCF, Area are held out of
+    the kit (it wrote them as slanted single letters) and put back upright (`m:sty p`, `b` on bold lines).
+    `^\circ` becomes °. LaTeX spaces are dropped (the kit made each one a run, doubling Word's own spacing).
+  - `finish_math`: function names (sin, log) are upright. A final-answer line's maths is bold.
+  - A line that is one formula becomes a display equation (`m:oMathPara`), so its fractions are full size: centred
+    for an equation line, left for the final answer.
+- **Diagrams enlarged:** `trimmed_picture` cuts away empty margins and a drawn frame (numpy). It does nothing if
+  the crop keeps over 90 %. Pictures are then sized ×1.4 (`ENLARGE`), between 6 and 15 cm wide and at most 12 cm
+  tall. Run 29's figure prints at 12.6 × 3.9 cm.
+- **The PDF has its own layout** (`build(..., printer="google")`), made in `run/print_copy/` and removed after
+  printing. Google Docs import, as measured on 9 Dec 2026 (scratch probes):
+  - Google prints an exact line height 1.73 % taller, so the band is 433 twips, not 440. `space_before` is not
+    scaled and stays in 440s.
+  - Each table row border adds 0.75 pt, so each row loses 15 twips (30 for the first).
+  - A line of Cambria Math alone prints lower, so a zero-width Calibri character leads it.
+  - Google makes a line taller for an inline picture or one of its own equations. It prints fractions small and
+    words slanted, and ignores `m:sty`, bold and colour.
+  - So inline maths is Unicode text (Cambria Math, a/b for fractions).
+  - A whole-line formula is a matplotlib mathtext picture (`typeset/formulas.render`, navy, `\mathbf` when bold).
+    It floats (`wp:anchor`, wrapNone) over empty lines of the same height. Diagrams float the same way.
+    `for_mathtext` maps what mathtext lacks (`\implies`, `\cosec`, `\boxed`…).
+  - Measured on run 29's 19 pages: every line sits 2.0–2.2 pt above its rule (largest 3.1). Logo, watermark,
+    stacked full-size fractions, upright words and the enlarged diagram all show.
+- **Engine:** "Making the PDF: Google prints the answer copy". The check says "…: N pages, printed by Google
+  Docs." `_pdf` makes the `print_copy` folder itself. A writer without `PRINTERS` (an older stand-in) gives Google
+  the Word file.
+- **Limits:**
+  - Inline fractions in the PDF read a/b; whole-line formulas are stacked.
+  - The Word file's look cannot be checked on this Mac (no Word, LibreOffice or Pages). It is checked by its XML in
+    the tests and by the Google print of the same content.
+  - Run 29's Q11 has an "Ans" line with raw LaTeX (`\frac{16}{5} \text{ (or } 3.2\text{)}`) and no maths tags.
+    That is a content fault in the saved answer, not fixed here.
+- **Tour and guide:** new tour `2026-12-09-answer-copy-print` ("Answer copies: logo, lines and diagrams", 2 steps,
+  /new). The /new guide's answer copy step names the logo, watermark, lines, fractions and diagrams.
+- **Tests:**
+  - `test_answer_docx`: 30 (+5): logo and watermark, lifted rules, trimmed picture, upright words / display
+    equations / bold final, and the Google copy (band 433, no `m:oMath`, floating formula and diagram, Calibri
+    lead, table borders, lifted sheet).
+  - `test_answer_copy`: the stand-in writer has `PRINTERS`; the print copy is made in `print_copy` and removed.
+    The new tour comes first.
+  - Full suite 753 passed, 19 skipped.
+- **Gates:**
+  - `data_guard` snapshot `_build/after_answer_print_20261209.json`, compared with `after_answer_pdf_20261209.json`:
+    nothing lost, no original touched. Changed: `note_studio.db` and the sheet token (the app running).
+  - Drift `--project .`: the known STOP. The originals are not on this Mac, so every copied file counts as
+    "added". Changed 0 in all four engines; `git status engines/` is clean.
+
+## Answer copy: Word + PDF downloads, run 29's "needs attention" fixed — 9 December 2026
+
+The user, with a screenshot of run 29 (CBSE Class 10 Maths 430/1/1, ₹19.60, "Needs attention"): "resolve it and
+give me two download option 1 doc file then 2 pdf".
+- **Why it needed attention:** the upload was a *solutions* file. It has "Question 1 [1 Mark]", the explanation and
+  an ANSWER box, but no question text and no options. The paper reader was right ("No options were read for Q1–10").
+- **A worse fault behind it:** with no options known, PW AI still wrote "Why not (a), (c), (d): 9 is a common factor…,
+  6 and 36…" for every MCQ. Those option values were invented, which breaks "follow exactly".
+  - `answer._parts` now tells PW AI, for the MCQs without options, to give the key's letter and text and no "Why not"
+    bullet. It goes in the batch's own text, not the system text, so saved answers stay reusable.
+  - `checks.tidy(copy, paper)` takes out a "Why not" bullet from an option question whose options the paper does not
+    show (Main and OR parts separately), with a plain note. This repairs saved answers at no cost.
+  - `paper._options_check`: when no question in the file has text (`paper.without_text`: "Question 1", "Q.2",
+    "प्रश्न 4"…), missing options are **advice**: "The file gives the solutions but not the questions… Add the
+    question paper as well to have them checked". A real paper with unread options is still **attention**.
+  - `checks._mcq`: options unknown → advice ("could not be checked against the paper"), not a false "ok".
+- **"△ADB sim △ABC":** the engine copy's equation_kit writes ~90 LaTeX symbols as words (`\sim`, `\simeq`, `\ncong`,
+  `\square`, `\odot`, `\dots`, `\hbar`, `\ell`, floor/ceiling, `\wedge`, `\vee`, `\ll`, `\gg`, `\leqslant`, `\nmid`,
+  `\dagger`…). `docx_writer.kit_symbols` turns them, and `\not=`/`\not\in`…, into the symbols before `build_omath`.
+  Function names (sin, log, gcd) stay words. The engine copy is unchanged.
+- **PDF:** new `note_studio/answer_pdf.py`. The Mac has no Word or LibreOffice, so the signed-in Google account
+  prints it. The .docx is uploaded as a temporary Google Doc and exported as a PDF (the B.Sc. PDFs' export: retried,
+  a cut-short PDF refused). The temporary Doc is always deleted. A trial on run 29's copy: 21 of 21 pages; ruled page,
+  header, footer, equations and tab layout intact; about 6 s.
+  - `engines/answers.make(pdf_maker=…)` adds the PDF after the Word file, with a "PDF file" check. A failed PDF (or no
+    sign-in) leaves the Word file and says "press Try again to make the PDF (no AI cost)".
+  - `answer_service.make_pdf` is the hook that tests replace.
+- **Run page:** answer copies have two downloads, Word then PDF. `quality_report.json` stays in the run folder but
+  is no longer listed (older runs' report item is hidden too). The checks that need a look are listed under the
+  yellow note, and "All checks (n)" is folded below (`answer_service.checks_of`). The message now says "Some checks
+  need a look: they are listed on this page." The note says "download it above" (the files are above it).
+- **Replay of run 29** with the fixes, offline from its saved work (scratch copy of the home; PW AI calls made
+  impossible): ₹0.00, verdict **passed**. "Why not" lines are out of Q1–10, Q.32 reads "△ADB ∼ △ABC", and only
+  advice remains (no max marks, solutions-only, length, tidied). Its PDF through Google: 21 pages. So Try again
+  on run 29 in the app costs nothing.
+- Guide (/new), the form's words and the answer copy tour now say "the Word file and its PDF; the run page lists
+  what the checks found".
+- **Tests:** `test_answer_pdf.py` (2, fake Google: printed, retried on 429 and on a cut-short PDF, temp Doc deleted
+  even on failure); `test_answer_checks` +3; `test_answer_paper` +1; `test_answer_docx` +1; `test_answer_copy` +1
+  (PDF after Word, failure words) and updated (two downloads, report read from the run folder, stand-in tidy takes
+  the paper). Full suite 748 passed, 19 skipped.
+
+## Fix: the note type card and the Make notes form disagreed — 9 December 2026
+
+The user, on 2026.12.9.1 (screenshot): in Foundation, "Solved answer copy (Word)" was ticked, but the page still showed
+the hand-drawn form ("Lecture PDFs", "What you will get: Concise hand-drawn notes"). Their Word paper went in as a
+lecture file, and the answer copy was refused: "Add the question paper (PDF or Word)." The refusal re-showed the right
+form, so the second try worked.
+- **Cause:** the note type cards are radio buttons that only changed their look. The form under them is made by the
+  server for one type (the first, unless `?type=`). It never mattered while Foundation had one type, but every
+  category with several types had it.
+- **Fix:** `new.html` puts `data-chosen="<type>"` on the form (not on the audio page). In `app.js`, picking another
+  type card opens `/new?category=…&type=…`, as category cards already do. On load and on `pageshow`, the ticked card
+  is set back to the form's type, because Chrome can restore an old tick after a reload or Back.
+- **Tests:** `tests/test_make_form_frontend.py` (2). One runs `app.js` in Node against `tests/make_form_driver.js`, a
+  DOM double; it fails on the script without the fix. One checks the form's `data-chosen`. Full suite 740 passed, 19
+  skipped.
+- Not built or installed yet: the installed 2026.12.9.1 still has the bug. Until the next build, open the answer copy
+  with `/new?category=foundation&type=answer_copy`.
+
+## Sheet automation: 3 rows at a time — 9 December 2026
+
+The user: "speed the notes generation process by generating 3 note at a time also on the sheet". (Google Docs from a
+sheet already made 3 at a time: `gdoc_service.PARALLEL`.)
+- **`note_studio/automation_parallel.py`**, installed in `app._prepare` after `automation_languages`. It wraps the
+  engine copy's `sheets_bridge.runner.Runner` from outside: the copy is not changed. Its loop still takes each row's
+  result in sheet order (claims, sheet writes, progress, cost cap and budget stop as before). While it waits for one
+  row, the next rows are made in worker threads, up to `rows_at_once()` in all. That is the Smart Queue's Notes number
+  (`job_queue.at_once("notes")`, 3 by default, 1–5); 1 is the original one-by-one run.
+  - Google Sheets/Drive calls take turns (one lock around the client).
+  - Each row runs in a copied context, so its PW task and cost stay its own.
+  - Dry runs stay one by one.
+  - **Catalog tabs** (exam/batch/subject/chapter): rows take turns for everything except PW AI making the notes.
+    Planning, the claim and the download happen in sheet order, and filing as the notes are ready. So files get the
+    names a one-by-one run gives ("(2)" for the later row) and each folder is made once. A PDF on several rows is made
+    once: a row whose PDF another row is making waits for it, then copies its notes or records the same failure. The
+    file name is held for the row while its notes are made.
+  - Log lines of a row made ahead show its own "[n/total row r]".
+- **Stop / cost cap / PW budget:** rows not started stay untouched and ready. Rows already being made (up to 2 more)
+  finish and are written to the sheet. The summary counts them as they ended, and the log names them. The cost cap
+  can therefore be passed by up to 2 rows' cost instead of 1. Rows that fail on the budget are tried again by the next
+  run, like every "failed" row. The engine's own `test_sheets_bridge.py` shows exactly these 4 differences when run
+  with the hook (stop, cost cap, Ctrl-C, budget); its other tests pass unchanged.
+- **Words:** the stop button says "Stop after the rows being made" (/automation live card) and "Stop after these
+  rows" (run card), with "They finish and are filed; rows not started stay ready". The Smart Queue page and Sheets lane
+  say "each making up to N rows at the same time". The /automation and /queue page guides are updated. New tour
+  `2026-12-09-sheet-rows-at-once`.
+- **Tests:** `tests/test_automation_parallel.py` (9): 3 at once in sheet order with each row's own cost; 1 = one by
+  one; Stop; dry run; catalog names and folders; one PDF on two batches made once while both are in flight; a failing
+  shared PDF not paid twice; the setting; and the engine copy's own `test_catalog_sheet.py` run unchanged with the hook
+  at 3 (subprocess). `test_automation` (stop text) and `test_answer_copy` (looks its tour up by id) updated. Full
+  suite 738 passed, 19 skipped.
+- **Guard:** `after_answer_copy_20261209` → `after_sheet_rows_20261209`: nothing lost, no original touched. The
+  database changed and run 26 (a hand-drawn note made in the installed app) is new. Drift: the known STOP; 0 changed,
+  `git status engines` clean.
+- **Mac 2026.12.9.1 built (`--without upsc`) and installed** (12:38). It carries this, the answer copy below, "one
+  note from several PDFs" and the Dock-click launcher change in `packaging/macos_launcher.swift` (another session's
+  work: committed on its own as `a299e2d` and pushed, with the owner's approval; no build of its own).
+  - No run was active. Database and categories copied to `~/NoteStudio_backups/*-before-install-20261209-123809`.
+  - Quit by AppleScript, swapped by move, quarantine cleared, opened. It answered in 3 s and serves 2026.12.9.1 (noupsc).
+  - Checks: /new?category=foundation offers "Solved answer copy (Word)" (the first start added `answer_copy` to the
+    Foundation pack, with `category.json.bak`); the Smart Queue page and /automation show the 3-rows wording.
+    Settings says "Signed in as prashant.kumar15@pw.live", and no sign-in was asked.
+  - The replaced 2026.11.30.2 app was deleted; `dist/` is empty.
+  - Gates `before_install_20261209_1` → `after_install_20261209_1`: nothing lost, no original touched. Changed: the
+    database, the Foundation `category.json` (+ `.bak`) and the saved Google token (refreshed on start). Drift: the
+    known STOP, 0 changed.
+  - Not committed, not published to the team folder (Windows/team users don't get it until it is).
+
+## Foundation: "Solved answer copy (Word)" — 9 December 2026
+
+The user: operators upload their question paper (and answers, if they have them) and get a Word answer copy "exactly"
+in the format of `CBSE_Class10_Science_31-1-1_Answer_Copy (2).docx`, but better (that file has errors). The user's
+decisions (9 Dec): PDF or Word uploads; follow an uploaded key **exactly**; **all subjects**; diagrams **from the file
+when it has them, else drawn by PW AI**; build the whole phase with several agents.
+- **Spec:** `note_studio/answers/SPEC.md` (the reference's exact format, its faults, the "better" checklist). The
+  reference is `tests/data/answer_copy/reference.docx`; its ruled page and PW logo are in `note_studio/answers/assets/`.
+- **Contract:** `note_studio/answers/model.py`: PAPER, KEY, REF, COPY (blocks: subhead, bullet, step, equation,
+  final, text, table, figure, or), FIGURE(_RESULT), and the inline markup (`**bold**`, `H_2O`, `SO_4^{2-}`,
+  `[[MATH_INLINE: …]]`), with `runs()`, which the Word writer and the checks share.
+- **Steps** (each its own module; each saves its work in the run folder, so Try again pays only for what is left):
+  `sources` (PDF/.docx → text, pictures, AI parts; .doc, ZIP and locked files refused in plain words) → `paper`
+  (stage "paper": questions, marks, OR, "any four", figures; the key's answers copied as written) → `answer` (stage
+  "notes": batches of ≤10 questions/40 marks, 3 at a time; board style: Ans = final answer only, Main/OR both,
+  labels, Given/Formula/Substitution/final, length by marks, NCERT terms; the key's answers printed exactly, PW AI's
+  doubts only in the report) → `checks` (tidy; local: coverage, MCQ letter vs option, key agreement, length, plain
+  formulas, `chem.balance` on every reaction, diagrams where asked; stage "qc": PW AI re-solves the short and
+  numerical answers; a correction is applied only where the key is silent) → `figures` (cut from the uploaded PDF
+  page/Word picture; else PW AI line art + a label/physics check, 2 tries; else a labelled box; maps are always
+  boxes) → `docx_writer` (A4, the reference's margins, ruled page and logo anchors, "– n –" footer, Calibri,
+  black/navy #1F3A93, every line exact 22 pt, real sub/superscripts, native Word equations, numbered captions,
+  tables, Devanagari font; the spec's fixes: TAB-aligned hanging indents, 44 pt before each question instead of
+  blank lines, no thumbnail, real metadata).
+- **App:** type `answer_copy` (engine `answers`, in process; models gemini-3.7-flash only for paper/notes/qc,
+  gemini-3.1-flash-image → 2.5 for figures; new stage "paper" in Settings → AI models). Foundation offers it
+  (`categories.BUILTIN`; `_offer_new_types` adds it to the installed pack with a .bak on the next start, and now
+  respects `offer_<type>: false`); Settings → Categories switch (`set_answer_copy`, POST
+  `/settings/categories/{id}/answer_copy`). New notes: two drop zones (paper; optional key/marking scheme/solutions),
+  answer language (Same as the paper / English / Hindi / Sanskrit), diagrams choice, title, logo. Run page: the
+  .docx and the quality report. `answer_service` (submit/execute/retry/reuse). Tour `2026-12-09-answer-copy`; /new
+  page guide.
+- **Tests:** +206 (`test_answer_model` 13, `test_answer_docx` 24, `test_answer_paper` 41, `test_answer_checks` 64,
+  `test_answer_figures` 33, `test_answer_copy` 31 incl. an end-to-end Smart Queue run with the real modules and a fake
+  PW AI); `test_note_types`, `test_pages`, `test_pw_books_engine` updated. Full suite 729 passed, 19 skipped.
+- **Guard:** snapshot `before_answer_copy_20261209` → `after_answer_copy_20261209`: nothing lost, no original touched,
+  only the database changed (the installed app). An agent's one-off script had seeded the real Foundation pack
+  (answer_copy added, .bak written) at 10:22; restored byte for byte from its .bak and the .bak removed. Drift: the
+  known STOP (originals not on this Mac); `git status engines` clean.
+- **Known limits:** Word papers whose maths is MathType (WMF pictures) read poorly; a PDF of them reads better. Mac
+  Quick Look/Pages ignore the tab stops and Word equations (Word shows them right). "Ans.", "Q." and "— OR —" stay
+  English in Hindi copies. No paid run yet: the first real papers need the user's go.
+- Installed on the Mac in 2026.12.9.1 (see the entry above); not published.
+
+## New notes: "Make one note from all these PDFs" — 9 December 2026
+
+The user: "make one check box which make user flexible to generate one single short notes from the multiple notes,
+like … a single note from the 6 pdf".
+- **Form** (`templates/new.html`, `static/app.js`): for every note type that takes PDFs (Concise hand-drawn, B.Sc.
+  typeset, PW Books), a checkbox under the drop area, and an optional "Name of the one note". Ticked, the file list
+  shows the join order (as audio notes do) and the drop area also takes a ZIP.
+- **`make_service.submit_combined`**: ZIPs opened (`audio_service.unpack`), PDFs only, at most 20, the same file twice
+  refused, joined in the order of their names (`audio.chapter.lecture_order`, Lecture 2 before 10) by
+  `audio.chapter.merge` (a bookmark per PDF, 1,000-page cap), joined size ≤ the type's MB limit. One queue item whose
+  upload is the joined PDF named after the note (default "Lecture 1 and 5 more"); `payload["joined_from"]` lists the
+  PDFs and the run's first step names them. One ticked PDF is an ordinary note. Engines get one ordinary PDF: no
+  engine change. `submit` (box off) is unchanged except that a ZIP now gets "Tick Make one note … to use a ZIP".
+- Tour `2026-12-09-one-note-from-pdfs`; the /new page guide says how.
+- Tests: `tests/test_make_notes.py` +10 (form, order and bookmarks, default name, ZIP, one PDF, plain-word refusals,
+  added once, a real fake-model run). Full suite 523 passed, 19 skipped. Guard: compare `final_bscn_resume_20261207` → `after_one_note_20261209`:
+  nothing lost, no original touched (new: runs 22-25 made in the installed app); drift: engine copies match.
+- Not built or installed: the installed NoteCraft gets it with the next build.
+
+## BSc Nursing notes with editable equations — 7 December 2026
+
+- Notes Testing → Bsc Nursing Notes had 878 source rows, with 853 Doc and PDF pairs already linked in P and M. The 25 pending rows matched the saved source list before the run.
+- `gdoc_make.read_source` now reads the affected tab's Word export and checks the source revision when Google provides it. `gdoc_source` carries equations through paragraphs, boxes and tables with editable subscript and superscript ranges. Fractions and roots stay on one line. The writer keeps these ranges alongside existing inline math.
+- Read all 25 live sources. Kept eight pictures. Omitted 12 confirmed empty image placeholders in row 376 and the divider in row 691. The omissions appear in the source reports.
+- All 25 Docs passed the text, picture and branding checks, with ₹26.68 in model charges. Live readback verified the character offsets of the subscripts and superscripts on rows 340 and 347.
+- Adjusted page breaks or spacing on rows 334, 340, 345 and 347. Visual checks of the fresh PDFs confirmed the complete charts, table row and list stayed together. Rows 343, 347 and 817 retain their flagged source text. The spacing flagged on row 840 was present in the actual PDF.
+- The full suite passed 513 tests with 19 skipped. Engine copies matched the Git baseline. The data guard found no lost data. The app database and refreshed sign-in cache changed during preflight.
+- The owner approved running these 25 with NoteCraft's usual formatting and quality checks. The run and receipts are under `_build/bscn_20261207`, outside Git.
+- Linked all 25 new Docs in P and their 25 PDFs in M (88 pages). The final sheet read confirmed all 878 pairs, matched each new PDF to its Doc, and verified the original 853 pairs against the baseline. Final data guard passed. The PDF ledger and run log updated during export.
+
 ## The saved Google sign-in is kept: no more "Sign in" again and again — 30 November 2026
 
 The user: "this app ask again and again for sign in fix this it was not saving the sign in tokken".

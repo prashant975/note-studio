@@ -136,6 +136,12 @@
               {% if p.audio %}<span class="chip ok xs"><span class="dot"></span> Offered</span>{% else %}<span class="chip xs">Not offered</span>{% endif %}</span>
             <button class="btn ghost sm" type="submit">{{ 'Stop offering audio notes' if p.audio else 'Offer audio notes' }}</button>
           </form>
+          <form method="post" action="/settings/categories/{{ p.id }}/answer_copy" class="btn-row">
+            <input type="hidden" name="on" value="{{ '0' if p.answer_copy else '1' }}">
+            <span class="small">Solved answer copies (Word): a question paper becomes a solved answer copy.
+              {% if p.answer_copy %}<span class="chip ok xs"><span class="dot"></span> Offered</span>{% else %}<span class="chip xs">Not offered</span>{% endif %}</span>
+            <button class="btn ghost sm" type="submit">{{ 'Stop offering answer copies' if p.answer_copy else 'Offer answer copies' }}</button>
+          </form>
 
           <h3 class="sub-h">Rules</h3>
           {% for r in p.rules %}

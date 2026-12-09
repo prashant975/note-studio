@@ -49,6 +49,14 @@ def _run(run_id: int) -> dict:
         item["kind_words"] = "Google Doc" if item["link"] else \
             FILE_WORDS.get(Path(item["output_path"] or "").suffix.lower(), "File")
         item["audio"] = not item["link"] and Path(item["output_path"] or "").suffix.lower() in AUDIO_FILES
+    run["checks"] = []
+    if run.get("engine") == "answers":
+        from . import answer_service
+
+        # Answer copies: the Word file, then the PDF; the quality report is shown as checks, not a download
+        # (runs made before 9 Dec 2026 listed it as a file).
+        run["files"] = [f for f in run["files"] if Path(f["output_path"] or "").suffix.lower() != ".json"]
+        run["checks"] = answer_service.checks_of(run)
     run["audio_script"] = audio_service.script_for(run)
     run["gdoc_sheet"] = run["source"] == "gdoc_sheet"
     run["sheet"] = run["source"] in ("sheet", "gdoc_sheet")

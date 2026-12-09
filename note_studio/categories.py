@@ -38,6 +38,7 @@ BUILTIN = {
         "label": "Foundation", "order": 2, "legacy_ids": [],
         "subject_ids": None,            # rules.json category_subjects.foundation
         "summary": "Class 6-10 notes, with Maths solved examples and Sanskrit verses kept.",
+        "note_types": ["concise_handdrawn", "answer_copy"],          # solved answer copies since 9 Dec 2026
     },
 }
 
@@ -118,17 +119,18 @@ def _offer_gujarati(root: Path) -> list[str]:
 def _offer_new_types(root: Path) -> list[str]:
     """A built-in pack seeded before a note type was added to it gets that type,
     but only while its list is still exactly what was seeded (an operator's
-    change is left as it is). A .bak is kept."""
+    change is left as it is), and not a type Settings switched off there
+    ("offer_<type>": false). A .bak is kept."""
     offered = []
     for cid, spec in BUILTIN.items():
-        wanted = list(spec.get("note_types") or [])
         path = root / cid / "category.json"
-        if not wanted or not path.is_file():
+        if not spec.get("note_types") or not path.is_file():
             continue
         try:
             meta = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        wanted = [t for t in spec["note_types"] if meta.get(f"offer_{t}") is not False]
         if meta.get("builtin") is True and meta.get("note_types") == ["concise_handdrawn"] and wanted != meta["note_types"]:
             shutil.copy2(path, path.with_name("category.json.bak"))
             meta["note_types"] = wanted
@@ -223,6 +225,7 @@ def gdoc_offered(pack: dict | None) -> bool:
 
 
 AUDIO_TYPE = "audio_notes"
+ANSWER_TYPE = "answer_copy"             # solved answer copies (Word): offered where the pack lists it
 
 
 def audio_offered(pack: dict | None) -> bool:

@@ -156,6 +156,45 @@
         if (e.dataTransfer && e.dataTransfer.files.length) { input.files = e.dataTransfer.files; show(); }
       });
     });
+    /* Make one note from all these PDFs: the list shows the order they are joined in, and the name field appears. */
+    root.querySelectorAll("[data-combine]").forEach(function (box) {
+      var form = box.closest("form"), zone = form && form.querySelector("[data-dropzone]"),
+          name = form && form.querySelector("[data-combine-name]");
+      if (!zone || box.dataset.ready) return;
+      box.dataset.ready = "1";
+      box.addEventListener("change", function () {
+        zone.toggleAttribute("data-ordered", box.checked);
+        if (name) name.hidden = !box.checked;
+        var input = zone.querySelector("[data-files]");
+        if (input) input.dispatchEvent(new Event("change"));
+      });
+    });
+    /* Make notes: each note type has its own form (what you add, its options, what you get), so picking
+       a type card opens that type's form. A card left ticked by Back or a reload is set back to the
+       form on the page, so the ticked card and the form always agree. */
+    root.querySelectorAll("form[data-make-form][data-chosen]").forEach(function (form) {
+      if (form.dataset.typesReady) return;
+      form.dataset.typesReady = "1";
+      var chosen = form.getAttribute("data-chosen");
+      var radios = form.querySelectorAll("input[type=radio][name=note_type]");
+      function showChosen() {
+        radios.forEach(function (radio) {
+          radio.checked = radio.value === chosen;
+          var card = radio.closest(".choice-card");
+          if (card) card.classList.toggle("on", radio.checked);
+        });
+      }
+      showChosen();
+      window.addEventListener("pageshow", showChosen);
+      radios.forEach(function (radio) {
+        radio.addEventListener("change", function () {
+          if (!radio.checked || radio.value === chosen) return;
+          var category = form.querySelector("input[name=category]");
+          window.location.assign("/new?category=" + encodeURIComponent(category ? category.value : "") +
+                                 "&type=" + encodeURIComponent(radio.value));
+        });
+      });
+    });
     /* A chosen card in a group of radio cards. */
     root.querySelectorAll(".choice-card input[type=radio]").forEach(function (radio) {
       radio.addEventListener("change", function () {

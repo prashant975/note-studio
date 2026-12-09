@@ -158,6 +158,29 @@ def set_audio(category_id: str, on: bool) -> None:
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def set_answer_copy(category_id: str, on: bool) -> None:
+    """Offer (or stop offering) Solved answer copies (Word) in this category (a backup first). Off is
+    remembered ("offer_answer_copy": false), so a built-in pack is not given it again on the next start."""
+    pack = categories.get(category_id)
+    if not pack:
+        raise CategoryError("That category no longer exists.")
+    meta_path = Path(pack["folder"]) / "category.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    offered = [t for t in meta.get("note_types") or [] if t != categories.ANSWER_TYPE]
+    if on:
+        offered.append(categories.ANSWER_TYPE)
+        meta.pop("offer_answer_copy", None)
+    elif not offered:
+        raise CategoryError("A category needs at least one note type.")
+    else:
+        meta["offer_answer_copy"] = False
+    shutil.copy2(meta_path, meta_path.with_name("category.json.bak"))
+    meta["note_types"] = offered
+    if meta.get("default_note_type") not in offered:
+        meta["default_note_type"] = offered[0]
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def check(category_id: str) -> list[dict]:
     """What is right and wrong with one category, in plain words."""
     found: list[dict] = []

@@ -3,13 +3,24 @@
 The same contract as word_source: AI may choose appearance (word_source.style),
 never content. Every paragraph, list item, table cell and image of a tab is kept
 in reading order. A tab holding something that cannot be carried over exactly
-(an equation, a drawing, footnotes) fails before any AI call is billed.
+(a drawing, footnotes, an equation that cannot be read) fails before any AI call is billed.
+
+Equations (7 Dec 2026): the Docs API gives no equation's content, so a tab with
+equations is read again from its own Word export (word_details), whose equations
+come in the same order. Each becomes its exact characters, with real subscripts
+and superscripts; no space is added. A fraction is written on one line, a/b, and a
+root as √x, with brackets only where a part has more than one term.
+Left out, with a note: a picture Google has no image for (the source shows an
+empty box there; its Word export must show the same) and a drawing that is only a
+line (one side at most LINE_PT).
 
 A tab's doc is word_source's shape ({"title", "preserve_source", "blocks"}), with
 three additions the Google Doc writer uses:
 
 - source_text blocks keep "spans" (bold/italic/underline/link runs, UTF-16
   offsets into "text") and, for a list item, "list" {id, level, numbered};
+  an equation's subscripts and superscripts are "scripts" [[start, end, kind]]
+  (source_box "part_scripts", source_table "cell_scripts"), only when there are some;
 - source_panel blocks keep the image's "object_id", so the writer can insert
   the same picture again from the source document;
 - source_table blocks keep "merges" [[row, column, row_span, column_span]].
@@ -18,8 +29,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Callable
 
@@ -69,8 +83,163 @@ def _clean(text: str) -> str:
     return text.replace("\n", " ").replace("\x0b", " ").replace("\r", " ").replace(CODE_BLOCK_MARK, "")
 
 
+# ------------------------------------------------------------------ equations (the tab's Word export)
+_M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_GROUPS = {"oMath", "e", "num", "den", "sub", "sup", "deg", "fName", "box", "lim"}
+_TERM_BREAKS = set("+-−±∓×·÷=<>≤≥≈≠~∼/ ")
+LINE_PT = 6.0                   # maximum height of a horizontal divider
+SUB, SUP = "SUBSCRIPT", "SUPERSCRIPT"
+
+
+class EquationError(ValueError):
+    """An equation built in a way that cannot be written as text exactly."""
+
+
+def _val(parent: ET.Element | None, name: str, default: str) -> str:
+    found = parent.find(_M + name) if parent is not None else None
+    return default if found is None else found.get(_M + "val", default)
+
+
+def _join(parts: list[list]) -> list:
+    return [piece for part in parts for piece in part]
+
+
+def _plain(pieces: list) -> str:
+    return "".join(text for text, _kind in pieces)
+
+
+def _bracketed(pieces: list, kind: str | None) -> list:
+    """A fraction's or root's part in brackets when it has more than one term ("O+4M+P", "2DS/H")."""
+    text = _plain(pieces)
+    if len(text) > 1 and any(ch in _TERM_BREAKS for ch in text):
+        return [("(", kind), *pieces, (")", kind)]
+    return pieces
+
+
+def _math(element: ET.Element, kind: str | None) -> list:
+    """[(text, kind)] for one OMML element; kind is None, SUB or SUP (a script inside a script keeps the outer)."""
+    tag = element.tag
+    if tag == _M + "r" or tag == _W + "r":
+        return [(t.text or "", kind) for t in element if t.tag in (_M + "t", _W + "t")]
+    if not tag.startswith(_M):
+        return []                              # Word run properties, bookmarks: no text
+    name = tag[len(_M):]
+    if name.endswith("Pr") or name in ("ctrlPr",):
+        return []
+
+    def part(child: str, inner: str | None = None) -> list:
+        found = element.find(_M + child)
+        return [] if found is None else _join([_math(c, inner if inner is not None else kind) for c in found])
+
+    if name in _GROUPS:
+        return _join([_math(child, kind) for child in element])
+    if name == "sSub":
+        return part("e") + part("sub", kind or SUB)
+    if name == "sSup":
+        return part("e") + part("sup", kind or SUP)
+    if name == "sSubSup":
+        return part("e") + part("sub", kind or SUB) + part("sup", kind or SUP)
+    if name == "f":
+        if _val(element.find(_M + "fPr"), "type", "bar") == "noBar":
+            raise EquationError("a stacked pair without a fraction line")
+        return _bracketed(part("num"), kind) + [("/", kind)] + _bracketed(part("den"), kind)
+    if name == "rad":
+        props = element.find(_M + "radPr")
+        hide = props.find(_M + "degHide") if props is not None else None
+        hidden = hide is not None and hide.get(_M + "val", "1") in ("1", "on", "true")
+        degree = [] if hidden else part("deg", kind or SUP)
+        return degree + [("√", kind)] + _bracketed(part("e"), kind)
+    if name == "d":
+        props = element.find(_M + "dPr")
+        begin, end = _val(props, "begChr", "("), _val(props, "endChr", ")")
+        separator = _val(props, "sepChr", "|")
+        inner: list = []
+        for n, child in enumerate(element.findall(_M + "e")):
+            if n:
+                inner.append((separator, kind))
+            inner += _math(child, kind)
+        return [(begin, kind), *inner, (end, kind)]
+    if name == "nary":
+        sign = _val(element.find(_M + "naryPr"), "chr", "∫")
+        return [(sign, kind)] + part("sub", kind or SUB) + part("sup", kind or SUP) + part("e")
+    if name == "func":
+        return part("fName") + part("e")
+    if name == "acc":
+        return part("e") + [(_val(element.find(_M + "accPr"), "chr", "̂"), kind)]
+    raise EquationError(f"an equation part ({name})")
+
+
+def equation(element: ET.Element) -> tuple[str, list]:
+    """One OMML equation -> (its characters, [[start, end, SUB|SUP]] in UTF-16 units)."""
+    text, scripts = "", []
+    for piece, kind in _math(element, None):
+        if not piece:
+            continue
+        start = u16(text)
+        text += piece
+        if kind:
+            if scripts and scripts[-1][1] == start and scripts[-1][2] == kind:
+                scripts[-1][1] = u16(text)
+            else:
+                scripts.append([start, u16(text), kind])
+    return text, scripts
+
+
+def word_details(data: bytes) -> dict:
+    """From a tab's Word export: its equations in order, and the count of transparent image placeholders."""
+    from PIL import Image
+
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        root = ET.fromstring(package.read("word/document.xml"))
+        blips = list(root.iter(_A + "blip"))
+        links = {r.get("Id"): r.get("Target") for r in ET.fromstring(package.read("word/_rels/document.xml.rels"))} \
+            if blips else {}
+        blank = 0
+        for blip in blips:
+            target = links.get(blip.get(_R + "embed"), "")
+            try:
+                with Image.open(io.BytesIO(package.read("word/" + target))) as im:
+                    blank += im.size == (1, 1) and im.convert("RGBA").getpixel((0, 0))[3] == 0
+            except (KeyError, OSError):
+                continue
+    found = []
+    for element in root.iter(_M + "oMath"):
+        try:
+            found.append(equation(element))
+        except EquationError as exc:
+            found.append(exc)
+    return {"equations": found, "blank_pictures": blank}
+
+
+def needs_word_export(tab: dict) -> bool:
+    """Whether the tab has equations, or pictures Google has no image for (checked against its Word export)."""
+    content = tab["document_tab"]
+
+    def has_equation(items) -> bool:
+        for element in items or []:
+            if any("equation" in e for e in (element.get("paragraph") or {}).get("elements") or []):
+                return True
+            for row in (element.get("table") or {}).get("tableRows") or []:
+                if any(has_equation(c.get("content")) for c in row.get("tableCells") or []):
+                    return True
+        return False
+
+    def no_picture(holder: dict, key: str) -> bool:
+        embedded = (holder.get(key) or {}).get("embeddedObject") or {}
+        return not (embedded.get("imageProperties") or {}).get("contentUri") and \
+            embedded.get("embeddedDrawingProperties") is None and not embedded.get("linkedContentReference")
+
+    return has_equation((content.get("body") or {}).get("content")) or \
+        any(no_picture(h, "inlineObjectProperties") for h in (content.get("inlineObjects") or {}).values()) or \
+        any(no_picture(h, "positionedObjectProperties") for h in (content.get("positionedObjects") or {}).values())
+
+
 class _Reader:
-    def __init__(self, tab: dict, folder: Path, fetch_image: Callable[[str], bytes]):
+    def __init__(self, tab: dict, folder: Path, fetch_image: Callable[[str], bytes],
+                 equations: list | None = None, blank_pictures: int = 0):
         self.tab = tab
         self.content = tab["document_tab"]
         self.folder = folder
@@ -82,6 +251,9 @@ class _Reader:
         self.units: list[dict] = []
         self.counts = {"paragraphs": 0, "list_items": 0, "tables": 0, "boxes": 0, "images": 0}
         self.attention: list[str] = []
+        self.equations = list(equations) if equations is not None else None
+        self.blank_pictures = blank_pictures
+        self.left_out = {"empty pictures": 0, "line drawings": 0}
 
     # ------------------------------------------------------------- output
     def add(self, block: dict, texts: list[str], **extra) -> None:
@@ -103,10 +275,20 @@ class _Reader:
         picture = embedded.get("imageProperties") or {}
         uri = picture.get("contentUri") or ""
         if not uri:
+            size = embedded.get("size") or {}
+            width, height = [float((size.get(k) or {}).get("magnitude") or 0) for k in ("width", "height")]
+            labelled = embedded.get("title") or embedded.get("description")
             if embedded.get("embeddedDrawingProperties") is not None:
+                if not labelled and 0 < height <= LINE_PT and width >= 20 * height:
+                    self.left_out["line drawings"] += 1
+                    return
                 self.fail("a Google Drawing")
             if embedded.get("linkedContentReference"):
                 self.fail("a linked chart")
+            if self.blank_pictures > 0 and "imageProperties" in embedded and not labelled:
+                self.blank_pictures -= 1
+                self.left_out["empty pictures"] += 1
+                return
             self.fail("an object without a readable picture")
         data = self.fetch_image(uri)
         if not data:
@@ -132,7 +314,7 @@ class _Reader:
                  [], image=filename, sha256=digest, object_id=object_id)
 
     def runs(self, paragraph: dict) -> list:
-        """The paragraph's pieces in order: ("text", text, style) or ("image", object id)."""
+        """The paragraph's pieces in order: ("text", text, style), ("math", text, scripts) or ("image", object id)."""
         pieces = []
         for element in paragraph.get("elements") or []:
             if "textRun" in element:
@@ -141,7 +323,14 @@ class _Reader:
             elif "inlineObjectElement" in element:
                 pieces.append(("image", element["inlineObjectElement"].get("inlineObjectId", "")))
             elif "equation" in element:
-                self.fail("an equation")
+                if not self.equations:
+                    self.fail("an equation")
+                found = self.equations.pop(0)
+                if isinstance(found, EquationError):
+                    self.fail(str(found))
+                if not found[0].strip():
+                    self.fail("an equation without readable characters")
+                pieces.append(("math", found[0], found[1]))
             elif "footnoteReference" in element:
                 self.fail("a footnote")
             elif "person" in element:
@@ -181,36 +370,41 @@ class _Reader:
             role = "title"
         return role
 
-    def paragraph(self, paragraph: dict, *, in_cell: bool = False) -> list[str]:
+    def paragraph(self, paragraph: dict, *, in_cell: bool = False) -> list[tuple[str, list]]:
         """Add the paragraph's blocks (or, inside a data table, return its text lines)."""
         for object_id in paragraph.get("positionedObjectIds") or []:
             if in_cell:
                 self.fail("a picture inside a table")
             self.image(object_id, positioned=True)
-        lines: list[str] = []
-        text, spans, sizes, bold_chars, letters = "", [], [], 0, 0
+        lines: list[tuple[str, list]] = []
+        text, spans, scripts, sizes, bold_chars, letters = "", [], [], [], 0, 0
         info = self.list_info(paragraph)
 
         def flush() -> None:
-            nonlocal text, spans, sizes, bold_chars, letters
+            nonlocal text, spans, scripts, sizes, bold_chars, letters
             body = text.strip()
             if body:
                 lead = u16(text) - u16(text.lstrip())
-                trimmed = [[max(0, s - lead), min(u16(body), e - lead), st] for s, e, st in spans]
-                trimmed = [s for s in trimmed if s[1] > s[0]]
+                length = u16(body)
+                trimmed = _trim_runs(spans, lead, length)
+                trimmed_scripts = _trim_runs(scripts, lead, length)
                 if in_cell:
-                    lines.append((BULLET if info else "") + body)
+                    prefix = BULLET if info else ""
+                    offset = u16(prefix)
+                    lines.append((prefix + body, [[s + offset, e + offset, st] for s, e, st in trimmed_scripts]))
                 else:
                     size = max(sizes) if sizes else 11.0
                     role = self.role(paragraph, body, letters > 0 and bold_chars == letters, size, info is not None)
                     block = {"kind": "source_text", "role": role, "text": body, "parts": [body], "spans": trimmed}
+                    if trimmed_scripts:
+                        block["scripts"] = trimmed_scripts
                     if info:
                         block["list"] = info
                         self.counts["list_items"] += 1
                     else:
                         self.counts["paragraphs"] += 1
                     self.add(block, [body])
-            text, spans, sizes, bold_chars, letters = "", [], [], 0, 0
+            text, spans, scripts, sizes, bold_chars, letters = "", [], [], [], 0, 0
 
         for piece in self.runs(paragraph):
             if piece[0] == "image":
@@ -219,11 +413,17 @@ class _Reader:
                 flush()
                 self.image(piece[1], positioned=False)
                 continue
-            _kind, chunk, style = piece
+            kind, chunk, formatting = piece
             if not chunk:
                 continue
             start = u16(text)
             text += chunk
+            visible = sum(1 for ch in chunk if not ch.isspace())
+            letters += visible
+            if kind == "math":
+                scripts.extend([start + s, start + e, st] for s, e, st in formatting)
+                continue
+            style = formatting
             end = u16(text)
             marks = {k: True for k in ("bold", "italic", "underline") if style.get(k)}
             url = (style.get("link") or {}).get("url")
@@ -233,15 +433,13 @@ class _Reader:
                 spans.append([start, end, marks])
             if (style.get("fontSize") or {}).get("magnitude"):
                 sizes.append(float(style["fontSize"]["magnitude"]))
-            visible = sum(1 for ch in chunk if not ch.isspace())
-            letters += visible
             if style.get("bold"):
                 bold_chars += visible
         flush()
         return lines
 
-    def cell_lines(self, cell: dict) -> list[str]:
-        lines: list[str] = []
+    def cell_lines(self, cell: dict) -> list[tuple[str, list]]:
+        lines: list[tuple[str, list]] = []
         for element in cell.get("content") or []:
             if "paragraph" in element:
                 lines.extend(self.paragraph(element["paragraph"], in_cell=True))
@@ -268,12 +466,26 @@ class _Reader:
         if not any(line for row in grid for cell in row for line in cell):
             return
         if len(grid) == 1 and len(grid[0]) == 1:
-            parts = grid[0][0]
+            parts, part_scripts = map(list, zip(*grid[0][0]))
             self.counts["boxes"] += 1
-            self.add({"kind": "source_box", "style": "note", "title": "", "parts": parts, "from_table": True}, parts)
+            block = {"kind": "source_box", "style": "note", "title": "", "parts": parts, "from_table": True}
+            if any(part_scripts):
+                block["part_scripts"] = part_scripts
+            self.add(block, parts)
             return
         width = max(len(row) for row in grid)
-        text_rows = [["\n".join(cell) for cell in row] + [""] * (width - len(row)) for row in grid]
+        text_rows, cell_scripts = [], []
+        for row in grid:
+            texts, scripts = [], []
+            for lines in row:
+                texts.append("\n".join(line for line, _ in lines))
+                cell_runs, offset = [], 0
+                for line, runs in lines:
+                    cell_runs.extend([s + offset, e + offset, st] for s, e, st in runs)
+                    offset += u16(line) + 1
+                scripts.append(cell_runs)
+            text_rows.append(texts + [""] * (width - len(row)))
+            cell_scripts.append(scripts + [[] for _ in range(width - len(row))])
         merges = []
         for r, row in enumerate(cells):
             for c, cell in enumerate(row):
@@ -282,9 +494,11 @@ class _Reader:
                 if rs > 1 or cs > 1:
                     merges.append([r, c, rs, cs])
         self.counts["tables"] += 1
-        self.add({"kind": "source_table", "style": "ruled", "columns": text_rows[0], "rows": text_rows[1:],
-                  "merges": merges},
-                 [line for row in text_rows for cell in row for line in cell.split("\n")])
+        block = {"kind": "source_table", "style": "ruled", "columns": text_rows[0], "rows": text_rows[1:],
+                 "merges": merges}
+        if any(any(row) for row in cell_scripts):
+            block["cell_scripts"] = cell_scripts
+        self.add(block, [line for row in text_rows for cell in row for line in cell.split("\n")])
 
     def walk(self, content: list) -> None:
         for element in content:
@@ -302,14 +516,27 @@ def _identity(blocks: list[dict], units: list[dict]) -> str:
     return hashlib.sha256(json.dumps([shape, pictures], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def extract(tab: dict, folder: Path, fetch_image: Callable[[str], bytes]) -> tuple[dict, dict]:
+def _trim_runs(runs: list, lead: int, length: int) -> list:
+    trimmed = [[max(0, s - lead), min(length, e - lead), style] for s, e, style in runs]
+    return [r for r in trimmed if r[1] > r[0]]
+
+
+def extract(tab: dict, folder: Path, fetch_image: Callable[[str], bytes], *,
+            equations: list | None = None, blank_pictures: int = 0) -> tuple[dict, dict]:
     """One tab -> (doc, manifest) in word_source's shape."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    reader = _Reader(tab, folder, fetch_image)
+    reader = _Reader(tab, folder, fetch_image, equations, blank_pictures)
     if (tab["document_tab"].get("footnotes") or {}):
         reader.fail("footnotes")
     reader.walk(((tab["document_tab"].get("body") or {}).get("content")) or [])
+    if reader.equations:
+        raise source.SourceError(f"Tab “{tab['title']}” did not match the equation count in its Word export. Try again.")
+    if reader.left_out["empty pictures"] and reader.blank_pictures > reader.left_out["line drawings"]:
+        raise source.SourceError(f"Tab “{tab['title']}” did not match the empty picture count in its Word export. Try again.")
+    for kind, count in reader.left_out.items():
+        if count:
+            reader.attention.append(f"Omitted {count} {kind} from “{tab['title']}”.")
     if not reader.blocks:
         raise source.SourceError(f"Tab “{tab['title']}” has no readable content.")
     manifest = {"revision": REVISION, "source_sha256": _identity(reader.blocks, reader.units), "source_format": "gdoc",

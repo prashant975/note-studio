@@ -20,7 +20,9 @@ GUIDES = {
         "steps": [
             "Pick the category, note style, subject and language. Choose Gujarati (ગુજરાતી) for Gujarati hand-drawn notes, including readable word labels in fractions and equations.",
             "Hand-drawn, PW Books or B.Sc. typeset notes: add one or more lecture PDFs (PW Books also takes "
-            "PowerPoints); each is made in turn. B.Sc. style also accepts Word references for Nursing and other categories. "
+            "PowerPoints); each is made in turn. To make a single note from several PDFs (up to 20, or a ZIP of them), "
+            "tick Make one note from all these PDFs: they are joined in the order of their names (Lecture 1, Lecture 2 … "
+            "Lecture 10), and you can name the note. B.Sc. style also accepts Word references for Nursing and other categories. "
             "AI reads and checks PDF pages by default; Word content stays locked while AI chooses formatting. "
             "All content and its order are retained in the fixed B.Sc. template. Nursing notes carry the PW logo in the page corner and the PW watermark, as NEET/JEE notes do. "
             "CSIR NET notes carry each lecture PDF's own header name and logo (e.g. CSIR NET - Life Sciences | Unit 1: Biochemistry). "
@@ -32,6 +34,15 @@ GUIDES = {
             "Audio notes: when a chapter is finished, add all its day-wise lecture PDFs (named by lecture, so they "
             "join in order) and the teacher's name. Two friends revise the chapter in Hinglish with the team's prompt; "
             "every line is checked against the notes, then spoken by PW AI. You get the audio, its script and the merged PDF.",
+            "Solved answer copy (Word), in Foundation: add the question paper (PDF or Word) and, if you have it, its "
+            "answer key, marking scheme or solutions. Every question is answered in the paper's language (English, Hindi "
+            "or Sanskrit) in the PW answer-copy format, and an answer key you add is followed exactly; where PW AI doubts "
+            "it, the run page says so. Diagrams come from your files, else PW AI draws them and checks the labels, "
+            "else a labelled box is left for the team. You get two downloads, the Word file and its PDF, and the run "
+            "page lists what the checks found. Every page carries the PW logo and a faded PW watermark, the writing "
+            "sits on the ruled lines, a formula on its own line keeps full-size fractions and diagrams are printed "
+            "larger. A solutions file without the questions works too; add the question "
+            "paper as well to have the options checked. Other categories can offer it from Settings → Categories.",
             "UPSC notes: paste the class recording link and, if there is one, add the slides. "
             "If Drive's transcript cannot be read, paste its full text under More options to skip audio extraction.",
             "Press Make notes. It waits in the Smart Queue and uses PW AI credit. Hand-drawn notes use automation quality checks by default. Gujarati checks include source chapter order, repetitions and terminology; inspect the PDF and quality report in its finished run.",
@@ -57,9 +68,12 @@ GUIDES = {
             "Pick the sheet, category and subject. Gujarati is detected from Gujarat/Gujarati batch names "
             "or the PDF's readable text. Catalog PDF cells can contain a link or a Drive file chip. "
             "Press Try it first to see which rows would be made.",
-            "Run now adds the run to the Smart Queue. It starts when the Sheets lane is free, makes notes row by "
-            "row and files them in Drive. Gujarati checks source chapter order, repetitions and terminology; inspect any issues in the run's quality report.",
-            "Stop after this row stops cleanly and holds the queue; the rows not reached stay ready for next time.",
+            "Run now adds the run to the Smart Queue. It starts when the Sheets lane is free, makes the notes of "
+            "3 rows at the same time (the Smart Queue's number, 1 to 5) and files them in Drive in sheet order. "
+            "A PDF listed on several rows is made once and copied. Gujarati checks source chapter order, "
+            "repetitions and terminology; inspect any issues in the run's quality report.",
+            "Stop after the rows being made stops cleanly and holds the queue: those rows finish and are filed, "
+            "and the rows not started stay ready for next time.",
             "Google Docs from a sheet (B.Sc. style): paste the link of a tab whose rows link final-notes Google Docs, "
             "press Check rows (free), then Make Google Docs. Three rows are made at a time; each Doc's link goes into "
             "the row's \"Google Doc (B.Sc. style)\" column only after its checks pass. Rows that already have one are skipped.",
@@ -72,6 +86,7 @@ GUIDES = {
             "Everything you start waits here: lectures in the Notes lane, sheet runs in the Sheets lane.",
             "Items start in the order added. New notes are made up to 3 at the same time (choose 1 to 5 at the top "
             "of this page); UPSC, PW Books and Notes check still make one at a time. Sheet runs go one at a time, "
+            "each making that many rows at the same time, "
             "and the two lanes work side by side.",
             "Remove takes out an item that has not started. Nothing was made or paid for it.",
             "After a Stop, a lost sign-in or a restart the queue holds: press Continue when you are ready.",

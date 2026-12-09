@@ -30,6 +30,11 @@
   <div class="hd">A finished chapter becomes a revision podcast</div>
   <div class="bd">Add every day's lecture notes of one chapter (PDFs). They are joined in lecture order into one PDF. PW AI writes an energetic Hinglish conversation between two friends with the team's prompt, checks every line against the notes, and speaks it in two voices. You get the audio, its script and the merged PDF; fix any line of the script on the run page and have it spoken again. Uses PW AI credit and Google sign-in.</div>
 </div></div>
+{% elif chosen and 'paper_upload' in (chosen.inputs or []) %}
+<div class="note info">{{ ico.i('check', 16, 'nico') }}<div class="ntext">
+  <div class="hd">A question paper becomes a solved answer copy</div>
+  <div class="bd">Add the question paper (PDF or Word) and, if you have it, its answer key, marking scheme or solutions. PW AI answers every question, section by section, in the paper's language (English, Hindi or Sanskrit), in the PW answer-copy format. An answer key you add is followed exactly; where PW AI doubts it, the run page says so. Diagrams are taken from your files; others are drawn by PW AI and their labels checked, or left as a labelled box. You get the Word file and its PDF, and the run page lists what the checks found. Uses PW AI credit and Google sign-in.</div>
+</div></div>
 {% elif chosen and chosen.engine == 'typeset' %}
 <div class="note info">{{ ico.i('file-text', 16, 'nico') }}<div class="ntext">
   <div class="hd">AI notes in the B.Sc. template</div>
@@ -51,7 +56,7 @@
     {% endif %}
 {% else %}
 <div class="make-grid">
-<form class="card make-form" method="post" action="/new" enctype="multipart/form-data" data-make-form>
+<form class="card make-form" method="post" action="/new" enctype="multipart/form-data" data-make-form{% if chosen and not audio_page %} data-chosen="{{ chosen.id }}"{% endif %}>
   <input type="hidden" name="category" value="{{ pack.id }}">
 
   <div class="make-step">
@@ -102,6 +107,7 @@
   {% endif %}
 
   {% if chosen %}
+  {% set is_paper = 'paper_upload' in (chosen.inputs or []) %}
   <div class="make-step">
     <div class="step-n">{{ 3 - off }}</div>
     <div class="step-body">
@@ -113,12 +119,13 @@
             {% if chosen.subjects %}<option value="" {% if values.get('subject', 'auto') not in chosen.subjects %}selected{% endif %}>Select subject…</option>{% endif %}
             {% for s in subjects %}<option value="{{ s.id }}" {% if s.id == values.get('subject', 'auto') %}selected{% endif %}>{{ s.label }}</option>{% endfor %}
           </select></label>
-        <label class="field"><span>Notes language</span>
+        <label class="field"><span>{{ 'Answer language' if is_paper else 'Notes language' }}</span>
           <select name="language" {% if pack.language_required %}required{% endif %}>
             {% if pack.language_required %}<option value="" {% if not values.get('language') or values.get('language') == 'auto' %}selected{% endif %}>Choose the notes language</option>{% endif %}
-            {% for l in languages %}<option value="{{ l.id }}" {% if l.id == values.get('language', 'auto') %}selected{% endif %}>{{ l.label }}</option>{% endfor %}
+            {% for l in languages %}<option value="{{ l.id }}" {% if l.id == values.get('language', 'auto') %}selected{% endif %}>{{ 'Same as the paper' if is_paper and l.id == 'auto' else l.label }}</option>{% endfor %}
           </select>
-          {% if pack.language_required %}<span class="hint">The language the notes are written in, whatever language the class was taught in.</span>{% endif %}</label>
+          {% if is_paper %}<span class="hint">The answers are written in this language. Same as the paper: in the paper's own language (English, Hindi or Sanskrit).</span>
+          {% elif pack.language_required %}<span class="hint">The language the notes are written in, whatever language the class was taught in.</span>{% endif %}</label>
       </div>
     </div>
   </div>
@@ -160,17 +167,43 @@
         <span class="dz-sub">Up to 20 PDFs, {{ chosen.max_file_mb or 100 }} MB each, or one PDF that is already merged, or a ZIP holding the PDFs (the app opens it; other files in it are left out, and the ZIP's name becomes the chapter name when that is empty). They are joined in the order of their names (Lecture 1, Lecture 2 … Lecture 10), so name them by lecture. The whole chapter becomes one audio episode.</span>
         <span class="dz-list" data-file-list></span>
       </label>
+      {% elif is_paper %}
+      <h2>The question paper</h2>
+      <label class="dropzone" data-dropzone>
+        <input type="file" name="paper" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" required data-files>
+        <span class="dz-ico">{{ ico.i('download', 22) }}</span>
+        <span class="dz-main">The question paper: drop the PDF or Word (.docx) file here, or <u>choose a file</u></span>
+        <span class="dz-sub">Required. One file, up to {{ chosen.max_file_mb or 100 }} MB. Every question is answered, section by section, and it becomes one solved answer copy.</span>
+        <span class="dz-list" data-file-list></span>
+      </label>
+      <label class="dropzone" data-dropzone>
+        <input type="file" name="key" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" data-files>
+        <span class="dz-ico">{{ ico.i('check', 22) }}</span>
+        <span class="dz-main">Answer key, marking scheme or solutions (optional): drop the PDF or Word file here, or <u>choose a file</u></span>
+        <span class="dz-sub">The answers follow it exactly; where PW AI doubts it, the run page says so. Diagrams in it are used in the copy. One file, up to {{ chosen.max_file_mb or 100 }} MB.</span>
+        <span class="dz-list" data-file-list></span>
+      </label>
       {% else %}
       {% set decks = 'pptx_upload' in (chosen.inputs or []) %}
         {% set word = 'docx_upload' in (chosen.inputs or []) %}
       <h2>{{ 'Lecture PDFs or PowerPoints' if decks else 'PDFs or Word references' if word else 'Lecture PDFs' }}</h2>
-      <label class="dropzone" data-dropzone>
-        <input type="file" name="files" accept="application/pdf,.pdf{{ ',.pptx,.ppt' if decks }}{{ ',.docx' if word }}" multiple required data-files>
+      {% set joinable = 'pdf_upload' in (chosen.inputs or []) %}
+      <label class="dropzone" data-dropzone {% if joinable and values.get('combine') %}data-ordered{% endif %}>
+        <input type="file" name="files" accept="application/pdf,.pdf{{ ',.pptx,.ppt' if decks }}{{ ',.docx' if word }}{{ ',application/zip,.zip' if joinable }}" multiple required data-files>
         <span class="dz-ico">{{ ico.i('download', 22) }}</span>
         <span class="dz-main">Drop {{ 'lecture PDFs or PowerPoints' if decks else 'PDFs or Word references' if word else 'lecture PDFs' }} here, or <u>choose files</u></span>
-        <span class="dz-sub">Up to {{ chosen.max_file_mb or 100 }} MB each. Each file is made into its own notes.</span>
+        <span class="dz-sub">Up to {{ chosen.max_file_mb or 100 }} MB each. Each file is made into its own notes{{ ', unless you tick Make one note below' if joinable }}.</span>
         <span class="dz-list" data-file-list></span>
       </label>
+      {% if joinable %}
+      <label class="row checkrow"><input type="checkbox" name="combine" data-combine {% if values.get('combine') %}checked{% endif %}>
+        <span>Make one note from all these PDFs</span></label>
+      <span class="hint">Tick it to join the PDFs, or a ZIP of them, into one and make a single note from it (up to 20 PDFs). They are joined in the order of their names (Lecture 1, Lecture 2 … Lecture 10), so name them in the order you want. Leave it off to make one note per file.</span>
+      <label class="field" data-combine-name {% if not values.get('combine') %}hidden{% endif %}><span>Name of the one note (optional)</span>
+        <input type="text" name="combined_name" maxlength="120" autocomplete="off" value="{{ values.get('combined_name', '') }}"
+               placeholder="e.g. Chapter 5 - Electrostatics">
+        <span class="hint">Left empty, it is named after the first PDF, e.g. “Lecture 1 and 5 more”.</span></label>
+      {% endif %}
       {% endif %}
     </div>
   </div>
@@ -199,7 +232,7 @@
   <div class="make-step">
     <div class="step-n">{{ 5 - off }}</div>
     <div class="step-body">
-      <h2>{{ 'On the episode' if is_audio else 'On the notes' }}</h2>
+      <h2>{{ 'On the episode' if is_audio else 'On the answer copy' if is_paper else 'On the notes' }}</h2>
       {% for name, spec in basic_options %}{{ option_field(name, spec) }}{% endfor %}
       {% if advanced_options %}
       <details class="more-options" {% if advanced_open %}open{% endif %}>
@@ -213,8 +246,8 @@
   </div>
 
   <div class="form-end">
-    <button class="btn primary lg" type="submit" data-busy>{{ ico.i('sparkles', 16) }} {{ 'Make audio notes' if is_audio else 'Make notes' }}</button>
-    <span class="hint">This uses PW AI credit {{ 'for the class' if is_class else 'for each Google Doc' if is_gdoc else 'for the chapter' if is_audio else 'for each lecture' }}.</span>
+    <button class="btn primary lg" type="submit" data-busy>{{ ico.i('sparkles', 16) }} {{ 'Make audio notes' if is_audio else 'Make the answer copy' if is_paper else 'Make notes' }}</button>
+    <span class="hint">This uses PW AI credit {{ 'for the class' if is_class else 'for each Google Doc' if is_gdoc else 'for the chapter' if is_audio else 'for the paper' if is_paper else 'for each lecture' }}.</span>
   </div>
   {% endif %}
 </form>

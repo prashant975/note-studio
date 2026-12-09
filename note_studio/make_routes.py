@@ -70,7 +70,9 @@ def register(app, render, go):
             options[name] = form.get(name) == "on" if spec.get("type") == "bool" else str(form.get(name, "")).strip()
         values = {"subject": str(form.get("subject", "auto")), "language": str(form.get("language", "auto")),
                   "video_url": str(form.get("video_url", "")).strip(),
-                  "doc_links": str(form.get("doc_links", "")).strip()[:20000], **options}
+                  "doc_links": str(form.get("doc_links", "")).strip()[:20000],
+                  "combine": form.get("combine") == "on",
+                  "combined_name": str(form.get("combined_name", "")).strip()[:120], **options}
         try:
             if "gdoc_link" in (entry.get("inputs") or []):
                 from . import gdoc_service
@@ -90,6 +92,20 @@ def register(app, render, go):
                 if not created:
                     return go("/queue", "Already in the Smart Queue: it was not added twice.", "info")
                 return go("/queue", "Added the class to the Smart Queue; it is made when its turn comes.", "ok")
+            if "paper_upload" in (entry.get("inputs") or []):
+                from . import answer_service
+
+                chosen = {}
+                for field in ("paper", "key"):
+                    item = form.get(field)
+                    if hasattr(item, "read") and getattr(item, "filename", ""):
+                        chosen[field] = (item.filename, await item.read())
+                _id, created = answer_service.submit(category, note_type, values["subject"], values["language"],
+                                                     options, chosen.get("paper"), chosen.get("key"))
+                if not created:
+                    return go("/queue", "Already in the Smart Queue: it was not added twice.", "info")
+                return go("/queue", "Added the question paper to the Smart Queue: it becomes one solved answer "
+                                    "copy (Word).", "ok")
             uploads = []
             for item in form.getlist("files"):
                 if hasattr(item, "read") and getattr(item, "filename", ""):
@@ -104,6 +120,14 @@ def register(app, render, go):
                 lectures = "1 lecture" if count == 1 else f"{count} lectures"
                 return go("/queue", f"Added the chapter ({lectures}) to the Smart Queue: it becomes one audio episode.",
                           "ok")
+            if values["combine"] and "pdf_upload" in (entry.get("inputs") or []):
+                _id, created, count = make_service.submit_combined(category, note_type, values["subject"],
+                                                                   values["language"], options, uploads,
+                                                                   values["combined_name"])
+                if not created:
+                    return go("/queue", "Already in the Smart Queue: it was not added twice.", "info")
+                joined = "1 PDF" if count == 1 else f"{count} PDFs, joined in the order of their names"
+                return go("/queue", f"Added one note made from {joined} to the Smart Queue.", "ok")
             added = make_service.submit(category, note_type, values["subject"], values["language"], options, uploads)
         except make_service.FormError as problem:
             return render(request, "new.html", status_code=400, problem=str(problem),

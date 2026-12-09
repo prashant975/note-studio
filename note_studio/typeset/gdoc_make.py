@@ -20,6 +20,8 @@ import json
 import re
 import threading
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -175,6 +177,27 @@ def export_tab(google: Google, document_id: str, tab_id: str, say) -> bytes:
     raise GdocError(f"Google did not export a tab of the new Doc as a PDF ({problem}). Press Try again later.")
 
 
+def read_tab_word(google: Google, document_id: str, tab: dict, say) -> dict:
+    """Read the equations and empty image previews from the source tab's Word export."""
+    import requests
+
+    url = f"https://docs.google.com/document/export?format=docx&id={document_id}&tab={tab['tab_id']}"
+    for attempt in range(4):
+        try:
+            answer = google.authorized.get(url, timeout=(20, 90))
+            if answer.status_code == 200:
+                return gdoc_source.word_details(answer.content)
+            if answer.status_code not in (408, 429) and answer.status_code < 500:
+                break
+        except (requests.RequestException, zipfile.BadZipFile, KeyError, ET.ParseError):
+            pass
+        if attempt < 3:
+            delay = 5 * (attempt + 1)
+            say(f"Waiting {delay} seconds for the Word export of “{tab['title']}”")
+            time.sleep(delay)
+    raise GdocError(f"Google could not export “{tab['title']}” as Word to read its equations or pictures. Try again.")
+
+
 def bin_file(google: Google, file_id: str) -> None:
     google.drive.files().update(fileId=file_id, body={"trashed": True}, supportsAllDrives=True).execute()
 
@@ -209,20 +232,32 @@ def read_source(google: Google, source_id: str, folder: Path, say) -> tuple[dict
     fetch = downloader(google, document, say)
     lists = gdoc_source.list_levels(document)
     tabs = []
+    used_word = False
     for n, tab in enumerate(gdoc_source.all_tabs(document), start=1):
         tab_folder = folder / "tabs" / f"{n:02d}-{_slug(tab['title'])}"
-        doc, manifest = gdoc_source.extract(tab, tab_folder / "source_excerpts", fetch)
-        raw = tab_folder / "source_map_raw.json"
-        if raw.is_file() and json.loads(raw.read_text("utf-8"))["source_sha256"] != manifest["source_sha256"]:
-            # Saved formatting belongs to the earlier words; start this tab afresh.
-            for stale in ("word_styles.json", "final_quality_review.json", "tab.pdf"):
-                (tab_folder / stale).unlink(missing_ok=True)
-        raw.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        details = {}
+        if gdoc_source.needs_word_export(tab):
+            details = read_tab_word(google, source_id, tab, say)
+            used_word = True
+        doc, manifest = gdoc_source.extract(tab, tab_folder / "source_excerpts", fetch, **details)
         tabs.append({"n": n, "tab_id": tab["tab_id"], "title": tab["title"], "depth": tab["depth"],
                      "folder": tab_folder, "doc": doc, "manifest": manifest, "lists": lists.get(tab["tab_id"], {}),
                      "raw_units": json.loads(json.dumps(manifest["units"]))})
     if not tabs:
         raise GdocError("The source Google Doc has no tabs with content.")
+    revision = document.get("revisionId")
+    if used_word and revision:
+        current = google.docs.documents().get(documentId=source_id, fields="revisionId").execute()
+        if current.get("revisionId") != revision:
+            raise GdocError("The source Google Doc changed while its equations were being read. Try again.")
+    for tab in tabs:
+        manifest = tab["manifest"]
+        raw = tab["folder"] / "source_map_raw.json"
+        if raw.is_file() and json.loads(raw.read_text("utf-8"))["source_sha256"] != manifest["source_sha256"]:
+            # Saved formatting belongs to the earlier words; start this tab afresh.
+            for stale in ("word_styles.json", "final_quality_review.json", "tab.pdf"):
+                (tab["folder"] / stale).unlink(missing_ok=True)
+        raw.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return document, tabs
 
 

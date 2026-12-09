@@ -26,6 +26,28 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-09-answer-copy-print", title="Answer copies: logo, lines and diagrams", steps=[
+        dict(title="The PW logo and its watermark", href="/new", icon="file-text",
+             text="Each page of a solved answer copy carries the PW logo in the corner and a faded PW watermark behind the answers, under the header with the paper's name and code. The writing now sits on the ruled lines, in the Word file and in the PDF."),
+        dict(title="Clearer maths, bigger diagrams", href="/new", icon="check",
+             text="A formula on a line of its own prints its fractions at full size. Words inside the maths (Mode, Mean, cm) stand upright, and degrees print as °. Diagrams are cut to their drawing and printed larger. Google lays out the PDF; the Word file stays editable."),
+    ]),
+    dict(id="2026-12-09-sheet-rows-at-once", title="Sheet runs make 3 rows at a time", steps=[
+        dict(title="3 rows at the same time", href="/automation", icon="layers",
+             text="A Sheet automation run now makes the notes of 3 rows at the same time, so a sheet finishes about three times sooner. Each row costs the same, and the notes are filed and written into the sheet in row order. It follows the number at the top of the Smart Queue page (1 to 5). A PDF listed on several rows is still made once and copied."),
+        dict(title="Stop after the rows being made", href="/automation", icon="stop",
+             text="Stop now lets the rows being made finish and file their notes; the rows not started stay ready for the next run."),
+    ]),
+    dict(id="2026-12-09-answer-copy", title="Solved answer copies (Word)", steps=[
+        dict(title="A question paper becomes a solved answer copy", href="/new", icon="check",
+             text="Make notes → Foundation → Solved answer copy (Word): add the question paper as a PDF or Word file. Every question is answered, section by section, in the paper's language (English, Hindi or Sanskrit), in the PW answer-copy format. You get two downloads, the Word file and its PDF, and the run page lists what the checks found."),
+        dict(title="Your answer key is followed", href="/new", icon="file-text",
+             text="Add the answer key, marking scheme or solutions too, if you have it: the answers follow it exactly, and the run page says where PW AI doubts it. A solutions file without the questions works too. Diagrams come from your files; others are drawn by PW AI and their labels checked, or left as a labelled box."),
+    ]),
+    dict(id="2026-12-09-one-note-from-pdfs", title="One note from several PDFs", steps=[
+        dict(title="Make one note from all these PDFs", href="/new", icon="layers",
+             text="Make notes: add several lecture PDFs (or one ZIP of them) and tick Make one note from all these PDFs. They are joined in the order of their names (Lecture 1, Lecture 2 … Lecture 10) and made into a single note. Give it a name, or it is named after the first PDF. Leave the box off to make one note per PDF, as before."),
+    ]),
     dict(id="2026-11-30-faster-notes", title="Notes made several at a time", steps=[
         dict(title="Up to 3 at once", href="/queue", icon="layers",
              text="The Smart Queue now makes up to 3 new notes at the same time, so a batch of lectures finishes about three times sooner. Each costs the same. Choose 1 to 5 at the top of the Smart Queue page."),

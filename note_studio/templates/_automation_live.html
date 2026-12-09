@@ -31,8 +31,8 @@
     {% if st == 'error' and live.error %}<div class="note danger mt-4">{{ ico.state('danger', 16, 'nico') }}<div class="ntext"><div class="hd">The run stopped with a problem.</div><div class="bd small mono">{{ live.error }}</div></div></div>{% endif %}
     <div class="btn-row mt-4">
       {% if running %}
-        <form method="post" action="/automation/stop" data-confirm="Stop after the row being made now? Rows not reached stay ready for the next run.">
-          <button class="btn danger sm" type="submit" {% if live.stopRequested %}disabled{% endif %}>{{ ico.i('stop', 13) }} {{ 'Stopping after this row' if live.stopRequested else 'Stop after this row' }}</button></form>
+        <form method="post" action="/automation/stop" data-confirm="Stop after the rows being made now? They finish and are filed; rows not started stay ready for the next run.">
+          <button class="btn danger sm" type="submit" {% if live.stopRequested %}disabled{% endif %}>{{ ico.i('stop', 13) }} {{ 'Stopping after the rows being made' if live.stopRequested else 'Stop after the rows being made' }}</button></form>
       {% endif %}
       {% if run_id %}<a class="btn sm" href="/runs/{{ run_id }}">{{ ico.i('file-text', 13) }} Open this run</a>{% endif %}
     </div>

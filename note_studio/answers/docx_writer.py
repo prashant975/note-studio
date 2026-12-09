@@ -1,0 +1,1048 @@
+"""COPY + pictures -> the Word "Solved Answer Copy", in the reference format (SPEC.md §1).
+
+The steps of build():
+
+1. Check the copy (model.validate_copy). A copy with problems is refused in plain words.
+2. Page: A4 portrait with the reference margins and header/footer distances. Normal is
+   Calibri 12 (§1.1, §1.5).
+3. Header: the ruled A4 sheet as a full-page picture behind the text, the PW logo at the
+   top left, and the bold 10 pt header line (§1.2, §1.3). python-docx makes inline
+   pictures only, so each picture is added inline and then swapped for a ``wp:anchor``
+   built like assets/reference_header1.xml.
+4. Footer: "– PAGE –", centred, 10 pt (§1.4), with a cached "1" for viewers that do not
+   update fields.
+5. Body: the title lines, then each section and question, block by block (§1.7). Every
+   line is exactly 22 pt, or a whole number of 22 pt lines, so the text sits on the rules.
+   Black is for structure (titles, Q lines, "Ans.", "— OR —"), navy for answer content.
+6. The fixes of §3:
+   - a TAB after "Ans.", "•" and a step's marker, so wrapped lines line up with the text;
+   - sub/superscripts are real ``vertAlign`` runs that keep the bold of their run;
+   - 44 pt (two ruled lines) before a question or a section heading instead of two empty
+     lines, so a page never starts with blank lines, and no empty line at the end;
+   - captions numbered in order of appearance ("Fig. 1: …");
+   - pictures 4-14 cm wide and at most 9 cm tall, in a slot of whole ruled lines;
+   - native Word equations (equation_kit); a line holding tall maths is two lines high;
+   - tables and the labelled box for a missing picture, with thin navy borders;
+   - a Devanagari font for Hindi and Sanskrit text.
+7. Metadata (title, subject, author, dates). python-docx's blank thumbnail is removed.
+8. Save to a temporary file, move it into place, and return the counts.
+
+The user's points of 9 December 2026 (run 29: "header paper code water mark, logo, fractions,
+equations correction, diagram enlarge", and the letters stood in the middle of the ruled lines):
+- The ruled lines are lifted so each line's text sits on its rule. Word puts a 22 pt line's
+  baseline about 4.4 pt above the rule and Google Docs (which prints the PDF) about 8 pt, so each
+  gets its own lift (``printer``).
+- The logo is the PW logo the NEET-JEE notes print, and a faded copy of it is the watermark in the
+  middle of every page, under the text (render.pw_logos: the same picture and strength).
+- Maths: words (\\text{Mean}, \\mathrm, \\operatorname, a capitalised word, HCF, units after a number)
+  are upright words, not slanted letters; ^\\circ is a degree sign; the spaces LaTeX ignores in maths
+  are dropped, so Word's own spacing around = and + is not doubled; maths on a bold line is bold.
+- A line that is one formula is a display equation, so its fractions are full size.
+- Diagrams print 1.4 times the width they were asked for (6-15 cm, at most 12 cm tall).
+"""
+from __future__ import annotations
+
+import functools
+import io
+import math
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from docx import Document
+from docx.enum.table import WD_ROW_HEIGHT_RULE
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+from docx.image.image import Image as DocxImage
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Cm, Emu, Pt, RGBColor, Twips
+
+from . import model
+
+NAVY = RGBColor.from_string(model.NAVY_HEX)
+BLACK = RGBColor.from_string(model.BLACK_HEX)
+CENTER, JUSTIFY = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.JUSTIFY
+LINE = 440                       # twips: one ruled line (22 pt)
+LINE_PT = 22.0
+LINES_PER_PAGE = 32              # the text block is exactly 32 ruled lines
+GAP_LINES = 2                    # ruled lines before a question (instead of two empty lines)
+PAGE = {"width": 11906, "height": 16838, "top": 1440, "bottom": 1318, "left": 1760, "right": 720,
+        "header": 200, "footer": 160}
+TEXT_WIDTH = PAGE["width"] - PAGE["left"] - PAGE["right"]       # 9426 twips
+ASSETS = Path(__file__).with_name("assets")
+# The two header pictures, placed exactly as in the reference header (§1.2, §1.3).
+RULED = {"file": "ruled_a4.png", "id": 99, "name": "ruled", "x": 0, "y": 0, "cx": 7560309, "cy": 10692130,
+         "behind": 1, "height": 0}
+LOGO = {"file": "pw_logo.png", "id": 100, "name": "logo", "x": 1117600, "y": 76200, "cx": 533400, "cy": 533400,
+        "behind": 0, "height": 5}
+# The faded PW logo in the middle of the page, under the text and over the ruled sheet (124 mm,
+# as the NEET-JEE notes print it).
+WATERMARK_MM = 124.0
+WATERMARK = {"id": 101, "name": "watermark", "behind": 1, "height": 1}
+EMU_PER_MM = 36000
+# How far the ruled lines are lifted (pt) so that a line's text sits on its rule, for each program
+# that shows the file: Word (the download) and Google Docs (which prints the PDF).
+PRINTERS = ("word", "google")
+RULE_LIFT_PT = {"word": 3.4, "google": 8.5}
+# Google Docs prints a set line height 1.73 % taller (440 twips print as 22.38 pt, measured
+# 9 Dec 2026), so its copy asks for 433 twips to print 22.02 pt, on the rules all down the page.
+# It also makes a line taller to hold a picture or one of its own equations, so in its copy the
+# maths inside a line of text is text, and pictures float over empty lines.
+BAND = {"word": LINE, "google": 433}
+GOOGLE_BORDER = 15               # twips: Google prints each table row's border line 0.75 pt into the rows
+# (left, hanging) in twips for each line kind (§1.7).
+INDENT = {"ans": (560, 560), "ans_more": (560, 0), "subhead": (120, 0), "bullet": (480, 240), "step": (480, 360),
+          "final": (480, 0), "text": (480, 0), "table": (480, 0)}
+ENLARGE = 1.4                    # diagrams print this many times the width they were asked for
+PICTURE_WIDTH_CM = (6.0, 15.0)
+PICTURE_HEIGHT_CM = 12.0
+DEFAULT_WIDTH_CM = 9.0
+BOX_LINES = 5                    # a labelled box is at least this many ruled lines tall
+CELL_MARGIN = 100                # twips, left and right inside a table cell (top and bottom are 0)
+BORDER = 4                       # eighths of a point: a thin line
+TABLE_SIZE = 11
+DEVANAGARI = re.compile(r"[ऀ-ॿ꣠-ꣿ᳐-᳿]")
+DEVANAGARI_FONT = "Nirmala UI"
+# Exact 22 pt clips tall maths: these get two ruled lines.
+_TALL = re.compile(r"\\(?:[dtc]?frac|sqrt|sum|prod|i{1,3}nt|oint|over|binom)(?![A-Za-z])")
+_GROUP = r"(?:\{[^{}]*\}|\\[A-Za-z]+|[^\s{}\\])"
+_STACKED = re.compile(r"_\s*" + _GROUP + r"\s*\^|\^\s*" + _GROUP + r"\s*_")
+# "Fig. 3:", "Figure x.", "Fig 2.1 -", "Fig:" at the start of a caption (replaced by the real number).
+_FIG_PREFIX = re.compile(
+    r"^\s*(?:fig(?:ure)?s?|चित्र)"
+    r"(?:\.?\s*(?:no\.?\s*)?(?:\d+(?:[.\-]\d+)*[a-z]?(?:\s*\([a-z0-9]+\))?|(?:[ivx]+|[a-z])\b)\s*[:.\-–—)]?"
+    r"|\s*[.:\-–—])\s*", re.I)
+_SZCS_BEFORE = ("w:highlight", "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs",
+                "w:em", "w:lang", "w:eastAsianLayout", "w:specVanish", "w:oMath")
+_ANCHOR = (
+    '<wp:anchor {ns} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{height}" '
+    'behindDoc="{behind}" locked="1" layoutInCell="1" allowOverlap="1">'
+    '<wp:simplePos x="0" y="0"/>'
+    '<wp:positionH relativeFrom="page"><wp:posOffset>{x}</wp:posOffset></wp:positionH>'
+    '<wp:positionV relativeFrom="page"><wp:posOffset>{y}</wp:posOffset></wp:positionV>'
+    '<wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
+    '<wp:docPr id="{id}" name="{name}"/><wp:cNvGraphicFramePr/>'
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    '<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="{name}.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+    '<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr>'
+    '</pic:pic></a:graphicData></a:graphic></wp:anchor>')
+# A formula picture floating over its empty line (Google copy): placed from the text's left edge and
+# the line's top, in front of the ruled sheet, the text never moved by it.
+_FLOAT = (
+    '<wp:anchor {ns} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="10" '
+    'behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    '<wp:simplePos x="0" y="0"/>'
+    '<wp:positionH relativeFrom="column"><wp:posOffset>{x}</wp:posOffset></wp:positionH>'
+    '<wp:positionV relativeFrom="paragraph"><wp:posOffset>{y}</wp:posOffset></wp:positionV>'
+    '<wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
+    '<wp:docPr id="1" name="{name}"/><wp:cNvGraphicFramePr/>'
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    '<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="{name}.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+    '<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr>'
+    '</pic:pic></a:graphicData></a:graphic></wp:anchor>')
+GOOGLE_SITS = 1.0                # pt between a floating formula's baseline and its rule
+
+
+def build(copy: dict, figures: dict[str, dict], out_path: Path, *, logo: bool = True, printer: str = "word") -> dict:
+    """Write the answer copy to ``out_path`` and return what it holds:
+    {"questions", "paragraphs", "sub_runs", "sup_runs", "equations", "figures_placed",
+    "boxes", "tables", "est_pages"}. A copy with shape problems raises model.AnswerError.
+    ``printer`` is the program that will show it: "word" (the download) or "google" (the copy
+    Google Docs prints as the PDF); only where the ruled lines sit differs."""
+    if not isinstance(copy, dict):
+        raise model.AnswerError("The Word file was not made: the answer copy is not readable.")
+    problems = model.validate_copy(copy)
+    if problems:
+        raise model.AnswerError(f"The Word file was not made: {problems[0]}")
+    if printer not in PRINTERS:
+        raise ValueError(f"unknown printer {printer!r}")
+    writer = _Writer(copy, figures if isinstance(figures, dict) else {})
+    writer.printer = printer
+    writer.page()
+    writer.header(logo)
+    writer.footer()
+    writer.body()
+    return writer.finish(Path(out_path))
+
+
+# --------------------------------------------------------------------------- small helpers
+@functools.lru_cache(maxsize=1)
+def _maths():
+    """equation_kit.math_renderer from the hand-drawn notes engine (imported once)."""
+    from note_studio import engine_catalog
+
+    engine_catalog.put_shortnotes_on_path()
+    from equation_kit import math_renderer
+
+    return math_renderer
+
+
+# LaTeX symbols the engine copy's equation_kit does not know: it writes their names as words
+# ("△ADB sim △ABC"). They become the symbol before it builds the equation. Function names
+# (sin, log, gcd …) are words on purpose and stay.
+KIT_SYMBOLS = {
+    "sim": "∼", "simeq": "≃", "nsim": "≁", "ncong": "≇", "triangleq": "≜", "doteq": "≐",
+    "square": "□", "Box": "□", "blacksquare": "■", "diamond": "⋄", "Diamond": "◇", "bigtriangleup": "△",
+    "vartriangle": "△", "measuredangle": "∡", "sphericalangle": "∢", "odot": "⊙", "oplus": "⊕",
+    "otimes": "⊗", "ominus": "⊖", "star": "⋆", "bullet": "•", "dots": "…", "dotsc": "…", "dotsb": "⋯",
+    "hbar": "ℏ", "hslash": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ", "aleph": "ℵ", "wp": "℘",
+    "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉", "lvert": "|", "rvert": "|", "vert": "|",
+    "lVert": "‖", "rVert": "‖", "Vert": "‖", "neg": "¬", "lnot": "¬", "wedge": "∧", "land": "∧", "vee": "∨",
+    "lor": "∨", "colon": ":", "cdotp": "·", "gets": "←", "leqslant": "≤", "geqslant": "≥", "nleq": "≰",
+    "ngeq": "≱", "nless": "≮", "ngtr": "≯", "ll": "≪", "gg": "≫", "nmid": "∤", "nparallel": "∦", "top": "⊤",
+    "bot": "⊥", "models": "⊨", "vdash": "⊢", "Uparrow": "⇑", "Downarrow": "⇓", "updownarrow": "↕",
+    "nearrow": "↗", "searrow": "↘", "nwarrow": "↖", "swarrow": "↙", "hookrightarrow": "↪",
+    "hookleftarrow": "↩", "circledcirc": "⊚", "checkmark": "✓", "dagger": "†", "ddagger": "‡",
+    "varpi": "ϖ", "varsigma": "ς", "digamma": "ϝ", "complement": "∁", "surd": "√", "backslash": "\\",
+    "lessdot": "⋖", "gtrdot": "⋗", "therefore": "∴", "because": "∵",
+}
+_KIT_NOT = {"=": "≠", "equiv": "≢", "in": "∉", "subset": "⊄", "supset": "⊅", "sim": "≁", "cong": "≇",
+            "parallel": "∦", "mid": "∤", "<": "≮", ">": "≯", "leq": "≰", "geq": "≱", "exists": "∄"}
+_COMMAND = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])")
+_NOT = re.compile(r"\\not\s*(?:\\([A-Za-z]+)(?![A-Za-z])|([=<>]))")
+
+
+def kit_symbols(latex: str) -> str:
+    """LaTeX with the symbols equation_kit would write as words turned into the symbols."""
+    def negated(match: re.Match) -> str:
+        found = _KIT_NOT.get(match.group(1) or match.group(2))
+        return found if found else match.group(0)
+
+    latex = _NOT.sub(negated, str(latex or ""))
+    return _COMMAND.sub(lambda m: KIT_SYMBOLS.get(m.group(1), m.group(0)), latex)
+
+
+# Words inside maths. equation_kit writes \text{Mean} as four slanted letters (M·e·a·n) and keeps
+# every space as a space, which Word's own spacing around = and + then doubles. Each word becomes
+# one private-use character for the kit, and is put back afterwards as an upright word.
+_TEXT_WRAP = re.compile(r"\\(text|textrm|textnormal|textup|textbf|textit|textsf|mathrm|mathbf|mathsf|mathup|"
+                        r"operatorname|mbox)\s*\{")
+_BOLD_WRAPS = {"textbf", "mathbf"}
+_DEGREE = re.compile(r"\^\s*(?:\{\s*\\circ\s*\}|\\circ(?![A-Za-z]))|\\degree(?![A-Za-z])")
+_WORD = re.compile(r"(?<![\\A-Za-z])(?:[A-Z][a-z]{2,}|HCF|LCM|LHS|RHS|CSA|TSA)(?![A-Za-z])")
+_UNIT = re.compile(r"(?<=[\d}])\s*(cm|mm|km|kg|mg|mL|ml|min|hrs|hr|sec)(?![A-Za-z])")
+_PIECE = re.compile(r"\\[A-Za-z]+|\\.|\s+|.", re.S)
+_PLACE = 0xE000
+
+
+def _plain_words(inner: str) -> str:
+    """The text of a \\text{…} group as it reads."""
+    inner = kit_symbols(inner)
+    inner = re.sub(r"\\([,;: ]|quad|qquad)", " ", inner).replace("~", " ")
+    inner = re.sub(r"\\([%&_$#{}])", r"\1", inner)
+    inner = re.sub(r"\\([A-Za-z]+)", r"\1", inner)
+    return inner.replace("{", "").replace("}", "").replace("$", "")
+
+
+def prepare_latex(latex: str) -> tuple[str, list[tuple[str, bool]]]:
+    """(LaTeX for equation_kit, the words it holds): each word is one private-use character in the
+    LaTeX, and the list says its text and whether it is bold. ^\\circ becomes °, a ~ a space, and the
+    spaces LaTeX ignores in maths are dropped (one stays where a command name needs its end)."""
+    words: list[tuple[str, bool]] = []
+
+    def hold(text: str, bold: bool = False) -> str:
+        words.append((text, bold))
+        return chr(_PLACE + len(words) - 1)
+
+    text, pieces, pos = str(latex or ""), [], 0
+    while True:
+        found = _TEXT_WRAP.search(text, pos)
+        if not found:
+            pieces.append(text[pos:])
+            break
+        pieces.append(text[pos:found.start()])
+        depth, end = 1, found.end()
+        while end < len(text) and depth:
+            if text[end] == "\\":
+                end += 2
+                continue
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            end += 1
+        inner = _plain_words(text[found.end():end - 1] if depth == 0 else text[found.end():])
+        if inner:
+            pieces.append(hold(inner, found.group(1) in _BOLD_WRAPS))
+        pos = min(end, len(text))
+    text = _DEGREE.sub("°", "".join(pieces))
+    text = _UNIT.sub(lambda m: hold(" " + m.group(1)), text)
+    text = _WORD.sub(lambda m: hold(m.group(0)), text)
+    text = kit_symbols(text).replace("~", " ")
+    out = []
+    tokens = _PIECE.findall(text)
+    for index, token in enumerate(tokens):
+        if token.isspace():
+            before = tokens[index - 1] if index else ""
+            after = tokens[index + 1] if index + 1 < len(tokens) else ""
+            if re.fullmatch(r"\\[A-Za-z]+", before) and after[:1].isascii() and after[:1].isalpha():
+                out.append(" ")
+            continue
+        out.append(token)
+    return "".join(out), words
+
+
+def _sty(run, value: str) -> None:
+    """The maths style of an ``m:r``: p (upright), b (bold), i, bi (bold italic)."""
+    old = run.find(qn("m:rPr"))
+    if old is not None:
+        run.remove(old)
+    properties = OxmlElement("m:rPr")
+    properties.append(OxmlElement("m:sty", attrs={qn("m:val"): value}))
+    run.insert(0, properties)
+    if value in ("b", "bi"):
+        text_properties = run.find(qn("w:rPr"))
+        if text_properties is not None and text_properties.find(qn("w:b")) is None:
+            text_properties.insert(1 if text_properties.find(qn("w:rFonts")) is not None else 0,
+                                   OxmlElement("w:b"))
+
+
+def finish_math(omath, words: list[tuple[str, bool]], *, bold: bool = False) -> None:
+    """Put the held words back as upright words, make function names upright (equation_kit marks
+    them not italic, which Word ignores in maths) and the whole formula bold on a bold line."""
+    end = _PLACE + len(words)
+    for run in omath.iter(qn("m:r")):
+        holder = run.find(qn("m:t"))
+        text = holder.text or "" if holder is not None else ""
+        held = [ord(c) - _PLACE for c in text if _PLACE <= ord(c) < end]
+        upright = run.find(f"{qn('w:rPr')}/{qn('w:i')}")
+        if held:
+            holder.text = "".join(words[ord(c) - _PLACE][0] if _PLACE <= ord(c) < end else c for c in text)
+            _sty(run, "b" if bold or any(words[n][1] for n in held) else "p")
+        elif upright is not None and upright.get(qn("w:val")) in ("0", "false"):
+            _sty(run, "b" if bold else "p")
+        elif bold:
+            _sty(run, "bi" if any(c.isalpha() for c in text) else "b")
+
+
+MATH_TEXT_FONT = "Cambria Math"
+_SIMPLE = r"\d+(?:\.\d+)?|[A-Za-z]"           # one number or one letter: no brackets needed
+# Commands matplotlib's mathtext (the formula pictures) does not know, and what it draws instead.
+_MATHTEXT = {"implies": r"\;\Longrightarrow\;", "impliedby": r"\;\Longleftarrow\;", "iff": r"\;\Longleftrightarrow\;",
+             "cosec": r"\mathrm{cosec}\,", "dfrac": r"\dfrac", "tfrac": r"\frac", "boxed": "", "cancel": "",
+             "displaystyle": "", "textstyle": "", "limits": "", "nolimits": ""}
+
+
+def for_mathtext(latex: str) -> str:
+    """LaTeX as the formula pictures can draw it (\\implies is ⟹, \\cosec a word, no box)."""
+    return _COMMAND.sub(lambda m: _MATHTEXT.get(m.group(1), m.group(0)), str(latex or ""))
+
+
+def maths_as_text(latex: str) -> str:
+    """LaTeX read as text (the Google copy's maths inside a line): equation_kit's Unicode reading
+    with a degree sign, true minus signs, and no brackets round a number or a letter in a
+    fraction or root ("49/2", "√3"). ^ and _ that are left are made real scripts by model.runs."""
+    text = _maths().latex_to_unicode(kit_symbols(_DEGREE.sub("°", str(latex or ""))))
+    text = re.sub(rf"√\(({_SIMPLE})\)", r"√\1", text)
+    text = re.sub(rf"(?<![\w)])\(({_SIMPLE})\)/", r"\1/", text)
+    text = re.sub(rf"/\(({_SIMPLE})\)", r"/\1", text)
+    return re.sub(r"(?<=[\w)\s])-(?=[\w(\s])|^-(?=\w)", model.MINUS, text)
+
+
+def _float(paragraph, picture: bytes, x: float, top: float, width: float, height: float, *, name: str) -> None:
+    """A picture floating over ``paragraph`` (the Google copy): ``x`` from the text's left edge and
+    ``top`` from the paragraph's top, in points."""
+    inline = paragraph.add_run().add_picture(io.BytesIO(picture), width=Pt(width), height=Pt(height))._inline
+    rid = inline.xpath(".//a:blip/@r:embed")[0]
+    anchor = parse_xml(_FLOAT.format(ns=nsdecls("wp", "a", "pic", "r"), rid=rid, name=name, x=int(Pt(x).emu),
+                                     y=int(Pt(top).emu), cx=int(Pt(width).emu), cy=int(Pt(height).emu)))
+    inline.getparent().replace(inline, anchor)
+
+
+TRIM_KEEP = 0.9                  # a trim is used when it leaves at most this share of the picture
+
+
+def trimmed_picture(path: Path) -> tuple[bytes, int, int] | None:
+    """The picture without its empty margins and without a thin frame round its edge (run 29's
+    graph sat in the middle third of a framed strip), as PNG with its pixel size; None when
+    there is nothing to take away or it cannot be read."""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        with Image.open(path) as opened:
+            image = opened.convert("RGBA")
+        flat = Image.new("RGB", image.size, "white")
+        flat.paste(image, mask=image.getchannel("A"))
+        pixels = np.asarray(flat, dtype=np.int16)
+        height, width = pixels.shape[:2]
+        border = np.concatenate([pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]])
+        colours, counts = np.unique(border, axis=0, return_counts=True)
+        background = colours[counts.argmax()]                          # the edge's commonest colour
+        ink = np.abs(pixels - background).max(axis=2) > 40
+        # A frame: long lines near three or four edges (a screenshot's frame can lose a side; one or
+        # two long lines may be a graph's axes, which stay).
+        edge = max(3, round(0.1 * min(width, height)))
+        rows, columns = ink.sum(axis=1), ink.sum(axis=0)
+        sides = ([y for y in range(edge) if rows[y] > 0.8 * width],
+                 [y for y in range(height - edge, height) if rows[y] > 0.8 * width],
+                 [x for x in range(edge) if columns[x] > 0.8 * height],
+                 [x for x in range(width - edge, width) if columns[x] > 0.8 * height])
+        if sum(1 for side in sides if side) >= 3:
+            for y in sides[0] + sides[1]:
+                ink[y, :] = False
+            for x in sides[2] + sides[3]:
+                ink[:, x] = False
+        found_y, found_x = np.nonzero(ink.any(axis=1))[0], np.nonzero(ink.any(axis=0))[0]
+        if not len(found_y) or not len(found_x):
+            return None
+        box = (int(found_x[0]), int(found_y[0]), int(found_x[-1]) + 1, int(found_y[-1]) + 1)
+        pad = max(8, round(0.04 * max(box[2] - box[0], box[3] - box[1])))
+        box = (max(0, box[0] - pad), max(0, box[1] - pad), min(width, box[2] + pad), min(height, box[3] + pad))
+        if (box[2] - box[0]) * (box[3] - box[1]) > TRIM_KEEP * width * height:
+            return None
+        kept = image.crop(box)
+        out = io.BytesIO()
+        kept.save(out, "PNG", optimize=True)
+        return out.getvalue(), kept.width, kept.height
+    except Exception:                    # noqa: BLE001 - the picture is used as it is
+        return None
+
+
+def _tinted(png: bytes, color: RGBColor) -> bytes:
+    """A black formula picture (transparent around it) in ``color``."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as image:
+        alpha = image.convert("RGBA").getchannel("A")
+    tinted = Image.new("RGBA", alpha.size, (color[0], color[1], color[2], 0))
+    tinted.putalpha(alpha)
+    out = io.BytesIO()
+    tinted.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+@functools.lru_cache(maxsize=4)
+def ruled_png(lift_pt: float) -> bytes:
+    """The ruled A4 sheet with its lines ``lift_pt`` higher (the margin lines stay full height)."""
+    from PIL import Image
+
+    with Image.open(ASSETS / RULED["file"]) as opened:
+        sheet = opened.convert("RGB")
+    lift = round(lift_pt * sheet.height * 20 / PAGE["height"])
+    if lift > 0:
+        moved = Image.new("RGB", sheet.size, "white")
+        moved.paste(sheet.crop((0, lift, sheet.width, sheet.height)), (0, 0))
+        moved.paste(sheet.crop((0, sheet.height - 1, sheet.width, sheet.height)).resize((sheet.width, lift)),
+                    (0, sheet.height - lift))
+        sheet = moved
+    out = io.BytesIO()
+    sheet.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+def pw_pictures() -> tuple[bytes, bytes | None]:
+    """(corner logo, faded watermark): the PW logo of the NEET-JEE notes, made by the hand-drawn
+    engine's own branding code at its watermark strength. Without that engine: the answer copy's
+    own logo file, and no watermark."""
+    try:
+        from ..typeset import render
+
+        corner, faded = render.pw_logos()
+    except Exception:                    # noqa: BLE001 - the copy's own logo still prints
+        corner = faded = None
+    return corner or (ASSETS / LOGO["file"]).read_bytes(), faded
+
+
+def _tall(latex: str) -> bool:
+    """A fraction, root, sum/integral or stacked script: taller than one 22 pt line."""
+    return bool(_TALL.search(latex) or _STACKED.search(latex))
+
+
+FIGURE_WORD = {"hindi": "चित्र", "sanskrit": "चित्र"}       # other copies say "Fig."
+
+
+def caption_text(caption: str, number: int, language: str = "english") -> str:
+    """"Fig. <number>: <caption>" ("चित्र <number>: …" in a Hindi or Sanskrit copy), replacing any
+    figure number the caption already has."""
+    rest = _FIG_PREFIX.sub("", str(caption or "").strip(), count=1).strip()
+    word = FIGURE_WORD.get(str(language or ""), "Fig.")
+    return f"{word} {number}: {rest}" if rest else f"{word} {number}"
+
+
+def picture_size(px_width: int, px_height: int, width_cm) -> tuple[float, float]:
+    """(width, height) in cm: 1.4 times the asked width, kept within 6-15 cm, the shape kept, and
+    the height at most 12 cm (the width shrinks to fit)."""
+    try:
+        width = float(width_cm)
+    except (TypeError, ValueError):
+        width = DEFAULT_WIDTH_CM
+    if not width > 0:
+        width = DEFAULT_WIDTH_CM
+    width = min(max(width * ENLARGE, PICTURE_WIDTH_CM[0]), PICTURE_WIDTH_CM[1])
+    ratio = px_height / px_width if px_width and px_height else 1.0
+    height = width * ratio
+    if height > PICTURE_HEIGHT_CM:
+        height, width = PICTURE_HEIGHT_CM, PICTURE_HEIGHT_CM / ratio
+    return round(width, 3), round(height, 3)
+
+
+def _format(paragraph, *, left: int = 0, hanging: int = 0, align=None, keep: bool | None = None,
+            lines: int = 1, before: int = 0, tab: int = 0, band: int = LINE) -> None:
+    """The rule every line follows (§1.6): exact whole ruled lines (``band`` twips each), no
+    spacing after, widow control off, direct indents. The space before is always whole 22 pt
+    lines: Google Docs does not stretch it as it does a line's height."""
+    fmt = paragraph.paragraph_format
+    if keep is not None:
+        fmt.keep_with_next = keep
+    fmt.widow_control = False
+    fmt.space_before = Twips(before * LINE)
+    fmt.space_after = Twips(0)
+    fmt.line_spacing = Twips(lines * band)
+    fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+    fmt.left_indent = Twips(left)
+    if hanging:
+        fmt.first_line_indent = Twips(-hanging)
+    if tab:
+        fmt.tab_stops.add_tab_stop(Twips(tab))
+    if align is not None:
+        paragraph.alignment = align
+
+
+def _text_run(paragraph, text: str, *, bold: bool = False, color: RGBColor = NAVY, size: float = 12,
+              script: str = "", underline: bool = False, lang: str = "hi-IN"):
+    run = paragraph.add_run(text)
+    run.bold = bool(bold)
+    run.font.color.rgb = color
+    run.font.size = Pt(size)
+    run.font.underline = bool(underline)
+    if script == "sub":
+        run.font.subscript = True
+    elif script == "sup":
+        run.font.superscript = True
+    if DEVANAGARI.search(text):
+        _devanagari(run, bold=bold, size=size, lang=lang)
+    return run
+
+
+def _devanagari(run, *, bold: bool, size: float, lang: str) -> None:
+    """Hindi / Sanskrit text: a Devanagari font, marked as complex script (Word on a Mac
+    substitutes a Devanagari font when Nirmala UI is missing)."""
+    rpr = run._r.get_or_add_rPr()
+    fonts = rpr.get_or_add_rFonts()
+    for key in ("w:ascii", "w:hAnsi", "w:cs"):
+        fonts.set(qn(key), DEVANAGARI_FONT)
+    if bold:
+        rpr.get_or_add_bCs()
+    rpr.insert_element_before(OxmlElement("w:szCs", attrs={qn("w:val"): str(int(round(size * 2)))}), *_SZCS_BEFORE)
+    rpr.get_or_add_cs()
+    rpr.insert_element_before(OxmlElement("w:lang", attrs={qn("w:bidi"): lang}),
+                              "w:eastAsianLayout", "w:specVanish", "w:oMath")
+
+
+def _tidy_math(omath) -> None:
+    """equation_kit writes sz before color inside maths runs; Word's order is color, sz."""
+    for rpr in omath.iter(qn("w:rPr")):
+        color, size = rpr.find(qn("w:color")), rpr.find(qn("w:sz"))
+        if color is not None and size is not None and list(rpr).index(size) < list(rpr).index(color):
+            size.addprevious(color)
+
+
+def _float_picture(run, spec: dict, picture: bytes | None = None) -> None:
+    """Add a header picture inline, then swap it for the reference's ``wp:anchor``."""
+    source = io.BytesIO(picture) if picture is not None else str(ASSETS / spec["file"])
+    inline = run.add_picture(source, width=Emu(spec["cx"]), height=Emu(spec["cy"]))._inline
+    rid = inline.xpath(".//a:blip/@r:embed")[0]
+    anchor = parse_xml(_ANCHOR.format(ns=nsdecls("wp", "a", "pic", "r"), rid=rid, **spec))
+    inline.getparent().replace(inline, anchor)
+
+
+def _field_run(paragraph, *, kind: str = "", instruction: str = ""):
+    run = paragraph.add_run()
+    run.font.size = Pt(10)
+    if kind:
+        run._r.append(OxmlElement("w:fldChar", attrs={qn("w:fldCharType"): kind}))
+    if instruction:
+        text = OxmlElement("w:instrText", attrs={qn("xml:space"): "preserve"})
+        text.text = instruction
+        run._r.append(text)
+    return run
+
+
+def _frame(table, widths: list[int], indent: int) -> None:
+    """Fixed column widths inside the text width from ``indent``, thin navy borders, cell
+    margins 0 top and bottom so cell lines stay 22 pt apart. The compatibility mode of the
+    template (Word 2010) puts the border one cell margin left of tblInd, so it is added."""
+    sides = "".join(f'<w:{side} w:val="single" w:sz="{BORDER}" w:space="0" w:color="{model.NAVY_HEX}"/>'
+                    for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    margins = "".join(f'<w:{side} w:w="{value}" w:type="dxa"/>'
+                      for side, value in (("top", 0), ("left", CELL_MARGIN), ("bottom", 0), ("right", CELL_MARGIN)))
+    properties = parse_xml(
+        f'<w:tblPr {nsdecls("w")}><w:tblW w:w="{sum(widths)}" w:type="dxa"/>'
+        f'<w:tblInd w:w="{indent + CELL_MARGIN}" w:type="dxa"/><w:tblBorders>{sides}</w:tblBorders>'
+        f'<w:tblLayout w:type="fixed"/><w:tblCellMar>{margins}</w:tblCellMar></w:tblPr>')
+    tbl = table._tbl
+    tbl.replace(tbl.tblPr, properties)
+    for column, width in zip(tbl.tblGrid.gridCol_lst, widths):
+        column.w = Twips(width)
+    for row in table.rows:
+        for cell, width in zip(row.cells, widths):
+            cell.width = Twips(width)
+
+
+def _row_flags(row, *, header: bool = False) -> None:
+    """A row never splits across pages; a header row repeats on each page."""
+    properties = row._tr.get_or_add_trPr()
+    properties.append(OxmlElement("w:cantSplit"))
+    if header:
+        properties.append(OxmlElement("w:tblHeader"))
+
+
+def column_widths(rows: list[list[str]], total: int) -> list[int]:
+    """Widths that follow how long each column's text is (within limits), summing to total."""
+    columns = len(rows[0])
+    weights = [min(max(max(len(model.plain(row[c])) for row in rows), 6), 40) for c in range(columns)]
+    widths = [int(total * weight / sum(weights)) for weight in weights]
+    widths[-1] = total - sum(widths[:-1])
+    return widths
+
+
+def _wrapped(runs: list[model.Run], width: int, size: float) -> int:
+    """About how many lines the text takes in ``width`` twips (for the page estimate)."""
+    chars = sum(max(1, len(r.text) // 2) if r.math else len(r.text) for r in runs)
+    per_line = max(8, int(width / 20 / (size * 0.5)))
+    return max(1, math.ceil(chars / per_line))
+
+
+def _renumber_pictures(doc) -> None:
+    """Picture ids are unique across the file: the body counts from 1, skipping the header's."""
+    reserved, ident = {RULED["id"], LOGO["id"], WATERMARK["id"]}, 0
+    for properties in doc.element.body.iter(qn("wp:docPr")):
+        ident += 1
+        while ident in reserved:
+            ident += 1
+        properties.set("id", str(ident))
+
+
+def _metadata(doc, copy: dict) -> None:
+    props = doc.core_properties
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    props.title = model.plain(copy["title"]).strip()[:255]
+    props.subject = model.plain(copy["header"]).strip()[:255]
+    props.author = props.last_modified_by = "PW"
+    props.comments = ""
+    props.created = props.modified = now
+    props.revision = 1
+
+
+def _drop_thumbnail(doc) -> None:
+    """python-docx's template carries a blank thumbnail; without its relationship the part
+    is not written."""
+    rels = doc.part.package.rels
+    for rid in [rid for rid, rel in rels.items() if rel.reltype == RT.THUMBNAIL]:
+        del rels[rid]
+
+
+# --------------------------------------------------------------------------- the writer
+class _Writer:
+    def __init__(self, copy: dict, figures: dict):
+        self.copy = copy
+        self.figures = figures
+        self.doc = Document()
+        self.lines = 0               # ruled lines used, for the page estimate
+        self.figure_number = 0
+        self.placed = self.boxes = self.tables = 0
+        self.after_table = False
+        self.printer = "word"
+        self.lang = "sa-IN" if copy.get("language") == "sanskrit" else "hi-IN"
+        self.kinds = {"subhead": self.subhead, "bullet": self.bullet, "step": self.step, "equation": self.equation,
+                      "final": self.final, "text": self.text, "table": self.table, "figure": self.figure,
+                      "or": self.or_line}
+
+    # ---- page, header, footer
+    def page(self) -> None:
+        section = self.doc.sections[0]
+        section.page_width, section.page_height = Twips(PAGE["width"]), Twips(PAGE["height"])
+        section.top_margin, section.bottom_margin = Twips(PAGE["top"]), Twips(PAGE["bottom"])
+        section.left_margin, section.right_margin = Twips(PAGE["left"]), Twips(PAGE["right"])
+        section.header_distance, section.footer_distance = Twips(PAGE["header"]), Twips(PAGE["footer"])
+        section.gutter = Twips(0)
+        normal = self.doc.styles["Normal"]
+        normal.font.name = "Calibri"
+        normal.font.size = Pt(12)
+        normal.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "Calibri")
+
+    def header(self, logo: bool) -> None:
+        """The ruled sheet (its lines lifted for the printer), the faded PW watermark over it and
+        under the text, the header line, and the PW logo at the top left."""
+        header = self.doc.sections[0].header
+        header.is_linked_to_previous = False
+        ruled = header.paragraphs[0]                     # the template's paragraph, style Header
+        ruled.style = self.doc.styles["Header"]
+        _float_picture(ruled.add_run(), RULED, ruled_png(RULE_LIFT_PT[self.printer]))
+        corner, faded = pw_pictures() if logo else (None, None)
+        if faded:
+            _float_picture(ruled.add_run(), self.watermark_spec(faded), faded)
+        line = header.add_paragraph()
+        line.alignment = CENTER
+        self.write(line, model.runs(self.copy["header"], bold=True), color=BLACK, size=10)
+        if corner:
+            _float_picture(line.add_run(), LOGO, corner)
+
+    @staticmethod
+    def watermark_spec(picture: bytes) -> dict:
+        """124 mm wide (the shape kept), in the middle of the page."""
+        from PIL import Image
+
+        with Image.open(io.BytesIO(picture)) as image:
+            ratio = image.height / max(1, image.width)
+        cx = int(WATERMARK_MM * EMU_PER_MM)
+        cy = int(cx * ratio)
+        page_cx, page_cy = RULED["cx"], RULED["cy"]
+        return {**WATERMARK, "x": (page_cx - cx) // 2, "y": (page_cy - cy) // 2, "cx": cx, "cy": cy}
+
+    def footer(self) -> None:
+        footer = self.doc.sections[0].footer
+        footer.is_linked_to_previous = False
+        line = footer.paragraphs[0]
+        line.style = self.doc.styles["Footer"]
+        line.alignment = CENTER
+        _text_run(line, "– ", color=BLACK, size=10)
+        _field_run(line, kind="begin")
+        _field_run(line, instruction=" PAGE ")
+        _field_run(line, kind="separate")
+        _text_run(line, "1", color=BLACK, size=10)
+        _field_run(line, kind="end")
+        _text_run(line, " –", color=BLACK, size=10)
+
+    # ---- body
+    def body(self) -> None:
+        copy = self.copy
+        for text, size, bold, color in ((copy.get("title"), 15, True, BLACK), (copy.get("subtitle"), 12, False, NAVY),
+                                        (copy.get("meta"), 12, False, NAVY)):
+            if str(text or "").strip():
+                self.line([(model.runs(str(text).strip(), bold=bold), color, size)], align=CENTER)
+        self.blank()
+        self.blank()
+        previous = "title"
+        for section in copy["sections"]:
+            heading = str(section.get("heading") or "").strip()
+            if heading:
+                self.line([(model.runs(heading, bold=True), BLACK, 14)], align=CENTER, keep=True, underline=True,
+                          before=GAP_LINES if previous == "question" else 0)
+                previous = "heading"
+            for question in section.get("questions") or []:
+                self.question(question, before=GAP_LINES if previous == "question" else 0)
+                previous = "question"
+
+    def question(self, question: dict, *, before: int) -> None:
+        head = f"Q.{str(question.get('number')).strip()}{question.get('suffix') or ''}"
+        marks = str(question.get("marks") or "").strip()
+        pieces = [(model.runs(head + ("  " if marks else ""), bold=True), BLACK, 13)]
+        if marks:
+            pieces.append((model.runs(f"[{marks}]", bold=True), BLACK, 11))
+        self.line(pieces, keep=True, before=before)
+        self.answer(question.get("ans") or [])
+        for block in question.get("blocks") or []:
+            self.kinds[block["type"]](block)
+
+    def answer(self, ans: list) -> None:
+        """"Ans.<TAB>" then the answer, bold navy; one more line per sub-part. Only the last
+        line keeps with the next (§1.7 keepNext logic)."""
+        lines = [str(a).strip() for a in ans if str(a).strip()]
+        for index, text in enumerate(lines):
+            keep = index == len(lines) - 1
+            runs = model.runs(text, bold=True)
+            if index == 0:
+                left, hanging = INDENT["ans"]
+                self.line([([model.Run("Ans.\t", True)], BLACK, 12), (runs, NAVY, 12)],
+                          left=left, hanging=hanging, tab=left, keep=keep)
+            else:
+                self.line([(runs, NAVY, 12)], left=INDENT["ans_more"][0], keep=keep)
+
+    # ---- blocks
+    def subhead(self, block: dict) -> None:
+        self.line([(model.runs(str(block.get("text") or "").strip(), bold=True), NAVY, 12)],
+                  left=INDENT["subhead"][0])
+
+    def bullet(self, block: dict) -> None:
+        left, hanging = INDENT["bullet"]
+        self.line([([model.Run("•\t")], NAVY, 12), *self.label_and_text(block)], left=left, hanging=hanging, tab=left)
+
+    def step(self, block: dict) -> None:
+        marker = str(block.get("marker") or "").strip()
+        left, hanging = INDENT["step"]
+        if not marker:
+            self.line(self.label_and_text(block), left=left)
+            return
+        self.line([([model.Run(marker + "\t")], NAVY, 12), *self.label_and_text(block)],
+                  left=left, hanging=hanging, tab=left)
+
+    @staticmethod
+    def label_and_text(block: dict) -> list:
+        """The bold label (its colon and the space after it inside the bold run), then the
+        regular body."""
+        label, text = str(block.get("label") or "").strip(), str(block.get("text") or "").strip()
+        pieces = []
+        if label:
+            pieces.append((model.runs(label + (" " if text else ""), bold=True), NAVY, 12))
+        if text:
+            pieces.append((model.runs(text), NAVY, 12))
+        return pieces
+
+    def equation(self, block: dict) -> None:
+        self.line([(model.runs(str(block.get("text") or "").strip()), NAVY, 12)], align=CENTER)
+
+    def final(self, block: dict) -> None:
+        self.line([(model.runs(str(block.get("text") or "").strip(), bold=True), NAVY, 12)], left=INDENT["final"][0])
+
+    def text(self, block: dict) -> None:
+        self.line([(model.runs(str(block.get("text") or "").strip()), NAVY, 12)], left=INDENT["text"][0],
+                  align=JUSTIFY)
+
+    def or_line(self, block: dict) -> None:
+        self.line([([model.Run("— OR —", True)], BLACK, 12)], align=CENTER)
+
+    def table(self, block: dict) -> None:
+        rows = [["" if cell is None else str(cell) for cell in row] for row in block.get("rows") or []]
+        columns = max(len(row) for row in rows)
+        rows = [row + [""] * (columns - len(row)) for row in rows]
+        indent = INDENT["table"][0]
+        widths = column_widths(rows, TEXT_WIDTH - indent)
+        table = self.new_table(len(rows), widths, indent)
+        header = bool(block.get("header"))
+        for number, (row, cells) in enumerate(zip(table.rows, rows)):
+            bold = header and number == 0
+            _row_flags(row, header=bold)
+            tallest = 1
+            for cell, text, width in zip(row.cells, cells, widths):
+                used = 0
+                for index, piece in enumerate(text.split("\n")):
+                    paragraph = cell.paragraphs[0] if index == 0 else cell.add_paragraph()
+                    used += self.cell_line(paragraph, [(model.runs(piece.strip(), bold=bold), NAVY, TABLE_SIZE)],
+                                           width - 2 * CELL_MARGIN)
+                tallest = max(tallest, used)
+            self.lines += tallest
+        if self.printer == "google":                     # its border lines: the table's top one too
+            for number, row in enumerate(table.rows):
+                for cell in row.cells:
+                    spacing = cell.paragraphs[0].paragraph_format
+                    spacing.line_spacing = Twips(spacing.line_spacing.twips - GOOGLE_BORDER * (2 if number == 0 else 1))
+        self.tables += 1
+
+    def figure(self, block: dict) -> None:
+        """The picture (or a labelled box when there is none), then its numbered caption."""
+        figure = self.copy["figures"].get(block.get("id")) or {}
+        result = self.figures.get(block.get("id"))
+        self.figure_number += 1
+        if not self.picture(result if isinstance(result, dict) else {}):
+            self.box(figure)
+        caption = caption_text(figure.get("caption"), self.figure_number, self.copy.get("language", "english"))
+        self.line([(model.runs(caption, bold=True), NAVY, 11)], align=CENTER)
+
+    def picture(self, result: dict) -> bool:
+        """A centred picture in a slot of N whole ruled lines (N = ceil(height / 22 pt) + 1).
+        False when there is no usable picture file."""
+        path = Path(str(result.get("path"))) if result.get("path") else None
+        if result.get("source") == "box" or path is None or not path.is_file():
+            return False
+        try:
+            image = DocxImage.from_file(str(path))
+        except Exception:                # not a picture Word can show: the box takes its place
+            return False
+        trimmed = trimmed_picture(path)
+        picture, px_width, px_height = trimmed or (path.read_bytes(), image.px_width, image.px_height)
+        width, height = picture_size(px_width, px_height, result.get("width_cm"))
+        slot = math.ceil(Cm(height).pt / LINE_PT) + 1
+        paragraph = self.paragraph(align=CENTER, keep=True, lines=slot)
+        if self.printer == "google":                     # over its empty lines, in their middle
+            x = (TEXT_WIDTH / 20 - Cm(width).pt) / 2
+            top = slot * LINE_PT / 2 - RULE_LIFT_PT["google"] - Cm(height).pt / 2
+            _float(paragraph, picture, x, top, Cm(width).pt, Cm(height).pt, name="diagram")
+        else:
+            paragraph.add_run().add_picture(io.BytesIO(picture), width=Cm(width), height=Cm(height))
+        self.lines += slot
+        self.placed += 1
+        return True
+
+    def box(self, figure: dict) -> None:
+        """Where a picture is missing: a navy-bordered box in the text width, at least five
+        ruled lines tall, saying what to draw and its labels."""
+        description = str(figure.get("description") or "").strip() or "the diagram for this answer"
+        labels = [str(label).strip() for label in figure.get("labels") or [] if str(label).strip()]
+        texts = [("Diagram to add:", description)] + ([("Labels:", ", ".join(labels))] if labels else [])
+        table = self.new_table(1, [TEXT_WIDTH], 0)
+        row = table.rows[0]
+        borders = 2 * GOOGLE_BORDER if self.printer == "google" else 0
+        row.height, row.height_rule = Twips(BOX_LINES * BAND[self.printer] - borders), WD_ROW_HEIGHT_RULE.AT_LEAST
+        _row_flags(row)
+        cell, used = row.cells[0], 0
+        for index, (label, text) in enumerate(texts):
+            if not text.endswith((".", "!", "?", "।")):
+                text += "."
+            paragraph = cell.paragraphs[0] if index == 0 else cell.add_paragraph()
+            used += self.cell_line(paragraph, [(model.runs(label + " ", bold=True), NAVY, 11),
+                                               (model.runs(text), NAVY, 11)], TEXT_WIDTH - 2 * CELL_MARGIN, keep=True)
+        self.lines += max(BOX_LINES, used)
+        self.boxes += 1
+
+    # ---- lines and runs
+    def paragraph(self, **layout):
+        """A new body paragraph on the rules."""
+        paragraph = self.doc.add_paragraph()
+        _format(paragraph, band=BAND[self.printer], **layout)
+        self.after_table = False
+        return paragraph
+
+    def tall(self, runs: list[model.Run], display: bool) -> bool:
+        """Does the line need two ruled lines? In Word: any tall maths. In the Google copy only a
+        whole-line formula (its picture): the maths inside a line of text is text there."""
+        if self.printer == "google" and not display:
+            return False
+        return any(run.math and _tall(run.text) for run in runs)
+
+    def blank(self) -> None:
+        self.paragraph()
+        self.lines += 1
+
+    def line(self, pieces: list, *, left: int = 0, hanging: int = 0, align=None, keep: bool | None = None,
+             before: int = 0, tab: int = 0, underline: bool = False):
+        """One body line from pieces of (runs, colour, size): two ruled lines high when it
+        holds tall maths. A line that is one formula is a display equation (full-size
+        fractions), centred or at the line's left as the line is."""
+        every = [run for runs, _, _ in pieces for run in runs]
+        display = ("center" if align == CENTER else "left") if len(every) == 1 and every[0].math else ""
+        lines = 2 if self.tall(every, bool(display)) else 1
+        paragraph = self.paragraph(left=left, hanging=hanging, align=align, keep=keep, lines=lines, before=before,
+                                   tab=tab)
+        if display and self.printer == "google":
+            _, color, size = next(piece for piece in pieces if piece[0])
+            if self.float_formula(paragraph, every[0], color=color, size=size, lines=lines, left=left,
+                                  center=align == CENTER):
+                self.lines += before + lines
+                return paragraph
+        for runs, color, size in pieces:
+            self.write(paragraph, runs, color=color, size=size, underline=underline, display=display)
+        size = max((size for _, _, size in pieces), default=12)
+        self.lines += before + lines * _wrapped(every, TEXT_WIDTH - left, size)
+        return paragraph
+
+    def cell_line(self, paragraph, pieces: list, width: int, *, keep: bool | None = None) -> int:
+        """One line inside a table cell; returns about how many ruled lines it takes."""
+        every = [run for runs, _, _ in pieces for run in runs]
+        lines = 2 if self.tall(every, False) else 1
+        _format(paragraph, keep=keep, lines=lines, band=BAND[self.printer])
+        for runs, color, size in pieces:
+            self.write(paragraph, runs, color=color, size=size)
+        return lines * _wrapped(every, width, max(size for _, _, size in pieces))
+
+    def new_table(self, rows: int, widths: list[int], indent: int):
+        if self.after_table:             # two tables in a row would join: one ruled line between
+            self.blank()
+        table = self.doc.add_table(rows=rows, cols=len(widths))
+        _frame(table, widths, indent)
+        self.after_table = True
+        return table
+
+    def write(self, paragraph, runs: list[model.Run], *, color: RGBColor, size: float, underline: bool = False,
+              display: str = "") -> None:
+        for run in runs:
+            if run.math:
+                self.maths(paragraph, run, color=color, size=size, display=display if len(runs) == 1 else "")
+            else:
+                _text_run(paragraph, run.text, bold=run.bold, color=color, size=size, script=run.script,
+                          underline=underline, lang=self.lang)
+
+    def maths(self, paragraph, run: model.Run, *, color: RGBColor, size: float, display: str = "") -> None:
+        """A native Word equation (an ``m:oMathPara`` set "center" or "left" when ``display``);
+        text when equation_kit cannot build it. In the Google copy maths inside a line is text
+        (Google makes a line taller to hold one of its equations)."""
+        kit = _maths()
+        if self.printer == "google":
+            self.maths_text(paragraph, run, color=color, size=size)
+            return
+        latex, words = prepare_latex(run.text)
+        omath = kit.build_omath(latex, size=Pt(size), color=color)
+        if omath is None:
+            text = kit.latex_to_unicode(kit_symbols(run.text))
+            for piece in model.runs(text, bold=run.bold):
+                _text_run(paragraph, piece.text, bold=piece.bold, color=color, size=size, script=piece.script,
+                          lang=self.lang)
+            return
+        _tidy_math(omath)
+        finish_math(omath, words, bold=run.bold)
+        if display:
+            holder = OxmlElement("m:oMathPara")
+            properties = OxmlElement("m:oMathParaPr")
+            properties.append(OxmlElement("m:jc", attrs={qn("m:val"): display}))
+            holder.append(properties)
+            holder.append(omath)
+            omath = holder
+        paragraph._p.append(omath)
+
+    def float_formula(self, paragraph, run: model.Run, *, color: RGBColor, size: float, lines: int,
+                      left: int, center: bool) -> bool:
+        """A whole-line formula for Google Docs, as a picture drawn the way LaTeX draws it (the B.Sc.
+        notes' formula pictures): Google's own equations print fractions small, slant words and drop
+        bold. Google makes a line taller than its set height to hold a picture, so the picture floats
+        over the empty line instead: its baseline just above the rule (one ruled line), or its middle
+        on the middle rule (two). False when it cannot be drawn (it then stays an equation)."""
+        try:
+            from ..typeset import formulas
+
+            made = None
+            latex = for_mathtext(run.text)
+            tries = ([rf"\mathbf{{{latex}}}"] if run.bold else []) + [latex, kit_symbols(latex)]
+            for source in tries:
+                try:
+                    made = formulas.render(source, size, display=True)
+                    break
+                except formulas.FormulaError:
+                    continue
+            if made is None or made.height <= 0 or made.width <= 0:
+                return False
+            room_w = (TEXT_WIDTH - left) / 20
+            scale = min(1.0, (lines * LINE_PT - 2) / made.height, room_w / made.width)
+            width, height, depth = made.width * scale, made.height * scale, made.depth * scale
+            rule = LINE_PT - RULE_LIFT_PT["google"]            # the first rule under the line's top
+            if lines == 1:
+                top = rule - GOOGLE_SITS - (height - depth)
+            else:
+                top = rule - height / 2
+            x = left / 20 + ((room_w - width) / 2 if center else 0)
+            _float(paragraph, _tinted(made.png, color), x, top, width, height, name="formula")
+            return True
+        except Exception:                # noqa: BLE001 - the formula is then written as text
+            return False
+
+    def maths_text(self, paragraph, run: model.Run, *, color: RGBColor, size: float) -> None:
+        """Maths written as text (the Google copy): Unicode symbols, true minus signs, real
+        sub/superscripts, a fraction as a/b; in Cambria Math, which has every symbol. A zero-width
+        Calibri character goes first: Google sets a line of Cambria Math alone about 4 % lower than
+        one with Calibri in it, and the lines would leave the rules."""
+        text = maths_as_text(run.text)
+        _text_run(paragraph, "​", bold=run.bold, color=color, size=size)
+        for piece in model.runs(text, bold=run.bold):
+            made = _text_run(paragraph, piece.text, bold=piece.bold, color=color, size=size, script=piece.script,
+                             lang=self.lang)
+            if not DEVANAGARI.search(piece.text):
+                fonts = made._r.get_or_add_rPr().get_or_add_rFonts()
+                fonts.set(qn("w:ascii"), MATH_TEXT_FONT)
+                fonts.set(qn("w:hAnsi"), MATH_TEXT_FONT)
+
+    # ---- finish
+    def finish(self, out_path: Path) -> dict:
+        _renumber_pictures(self.doc)
+        _metadata(self.doc, self.copy)
+        _drop_thumbnail(self.doc)
+        body = self.doc.element.body
+        stats = {
+            "questions": len(model.copy_questions(self.copy)),
+            "paragraphs": len(body.findall(qn("w:p"))),
+            "sub_runs": len(body.xpath('.//w:vertAlign[@w:val="subscript"]')),
+            "sup_runs": len(body.xpath('.//w:vertAlign[@w:val="superscript"]')),
+            "equations": len(body.xpath(".//m:oMath")),
+            "figures_placed": self.placed,
+            "boxes": self.boxes,
+            "tables": self.tables,
+            "est_pages": round(self.lines / LINES_PER_PAGE, 1),
+        }
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = out_path.with_name(out_path.name + ".part")
+        try:
+            self.doc.save(str(temporary))
+            os.replace(temporary, out_path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return stats

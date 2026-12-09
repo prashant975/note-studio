@@ -204,27 +204,40 @@ def math_plain(text: str) -> str:
     return inline_math(text)[0]
 
 
+def _remap_ranges(runs: list, mapping: list[int]) -> list:
+    last = len(mapping) - 1
+    return [[mapping[min(s, last)], mapping[min(e, last)], style] for s, e, style in runs]
+
+
+def _math_with_scripts(text: str, existing: list):
+    new, scripts, mapping = inline_math(text)
+    if mapping:
+        existing = _remap_ranges(existing, mapping)
+    return new, existing + scripts, mapping
+
+
 def _with_math(block: dict) -> dict:
     """A copy of a block with its $...$ notation shown as text; spans follow the new offsets."""
     block = dict(block)
     if block["kind"] == "source_text" and "$" in block.get("text", ""):
-        new, scripts, mapping = inline_math(block["text"])
+        new, scripts, mapping = _math_with_scripts(block["text"], block.get("scripts") or [])
         if mapping:
-            block["spans"] = [[mapping[min(s, len(mapping) - 1)], mapping[min(e, len(mapping) - 1)], marks]
-                              for s, e, marks in block.get("spans") or []]
+            block["spans"] = _remap_ranges(block.get("spans") or [], mapping)
             block.update(text=new, scripts=scripts)
     elif block["kind"] == "source_box" and any("$" in p for p in block.get("parts") or []):
-        made = [inline_math(p) for p in block["parts"]]
+        parts = block["parts"]
+        existing = block.get("part_scripts") or [block.get("scripts") or []] * len(parts)
+        made = [_math_with_scripts(part, runs) for part, runs in zip(parts, existing, strict=True)]
         block["parts"] = [m[0] for m in made]
         block["part_scripts"] = [m[1] for m in made]
         if len(made) == 1 and made[0][2]:
-            mapping = made[0][2]
-            block["spans"] = [[mapping[min(s, len(mapping) - 1)], mapping[min(e, len(mapping) - 1)], marks]
-                              for s, e, marks in block.get("spans") or []]
+            block["spans"] = _remap_ranges(block.get("spans") or [], made[0][2])
     elif block["kind"] == "source_table":
         grid = [block["columns"], *block["rows"]]
         if any("$" in cell for row in grid for cell in row):
-            made = [[inline_math(cell) for cell in row] for row in grid]
+            existing = block.get("cell_scripts") or [[[] for _ in row] for row in grid]
+            made = [[_math_with_scripts(cell, runs) for cell, runs in zip(row, row_scripts, strict=True)]
+                    for row, row_scripts in zip(grid, existing, strict=True)]
             block["columns"] = [m[0] for m in made[0]]
             block["rows"] = [[m[0] for m in row] for row in made[1:]]
             block["cell_scripts"] = [[m[1] for m in row] for row in made]

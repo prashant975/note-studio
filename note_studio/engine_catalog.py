@@ -33,6 +33,10 @@ ENGINES = (
     {"id": "audio", "label": "Audio notes", "icon": "message", "builtin": True,
      "makes": "A two-friend Hinglish revision podcast (script and audio) from a chapter's lecture PDFs",
      "runs": f"Inside {APP}", "for": "Every category"},
+    # NoteCraft's own too (note_studio/answers): a question paper becomes a solved answer copy (Word).
+    {"id": "answers", "label": "Solved answer copies", "icon": "check", "builtin": True,
+     "makes": "A solved answer copy (Word) from a question paper, following its answer key when one is added",
+     "runs": f"Inside {APP}", "for": "Foundation"},
 )
 
 
@@ -41,8 +45,8 @@ def engine_dir(engine_id: str) -> Path:
 
 
 def available(engine_id: str) -> bool:
-    """Only copies present in this installation are offered; typeset and audio are built in."""
-    if engine_id in ("typeset", "audio"):
+    """Only copies present in this installation are offered; typeset, audio and answers are built in."""
+    if engine_id in ("typeset", "audio", "answers"):
         return (paths.PACKAGE_DIR / engine_id).is_dir()
     return engine_dir("shortnotes" if engine_id == "notesbot" else engine_id).is_dir()
 
