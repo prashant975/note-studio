@@ -27,11 +27,17 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-10-answer-notebook", title="Solved answer notebook formatting", steps=[
+        dict(title="Question numbers and ruled spacing", href="/new", icon="file-text",
+             text="Question numbers appear centred in black. One ruled line separates answers and sub-parts. Hindi copies show numbers like 1(i) and start directly with the answer."),
+        dict(title="Editable equations and original diagrams", href="/new", icon="check",
+             text="Fractions, limits and powers are editable equations in Word. Diagrams from your question paper or key keep their original drawing and labels."),
+    ]),
     dict(id="2026-12-09-answer-copy-print", title="Answer copies: logo, lines and diagrams", steps=[
         dict(title="The PW logo and its watermark", href="/new", icon="file-text",
              text="Each page of a solved answer copy carries the PW logo in the corner and a faded PW watermark behind the answers, under the header with the paper's name and code. The writing now sits on the ruled lines, in the Word file and in the PDF."),
         dict(title="Clearer maths, bigger diagrams", href="/new", icon="check",
-             text="A formula on a line of its own prints its fractions at full size. Words inside the maths (Mode, Mean, cm) stand upright, and degrees print as °. Diagrams are cut to their drawing and printed larger. Google lays out the PDF; the Word file stays editable."),
+             text="A formula on a line of its own prints its fractions at full size. Words inside the maths (Mode, Mean, cm) stand upright, and degrees print as °. Diagrams are sized to fit the page. Google lays out the PDF, and the Word file stays editable."),
     ]),
     dict(id="2026-12-09-sheet-rows-at-once", title="Sheet runs make 3 rows at a time", steps=[
         dict(title="3 rows at the same time", href="/automation", icon="layers",

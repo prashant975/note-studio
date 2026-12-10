@@ -354,6 +354,28 @@ def test_questions_without_options_are_told_not_to_guess_them():
     assert "Question(s)" not in answer._parts([], {}, None, group[1:])[-1]["text"]
 
 
+def test_assembly_reuses_the_source_figure_for_each_answer():
+    def ref(role, page):
+        return {"file": role, "page": page, "box": [100, 200, 800, 600]}
+
+    paper_ref, key_ref, alternative_ref = ref("paper", 1), ref("key", 1), ref("paper", 2)
+    questions = [_question("1", "A", 2, "short", figure=paper_ref),
+                 _question("2", "A", 2, "short", figure=paper_ref)]
+    questions[1]["or"] = {"figure": alternative_ref, "text": "Draw."}
+    paper_ = {"questions": questions, "language": "english"}
+    key = {"answers": {"1": {"figures": [key_ref]}}}
+    sources = {"paper": FakeSource(), "key": FakeSource(role="key")}
+    figure = {"type": "figure", "figure": {"kind": "ray", "description": "Ray diagram", "labels": []}}
+    entries = {"1": {"ans": ["See the figure."], "blocks": [figure]},
+               "2": {"ans": ["Main: See the figure.", "OR: See the figure."], "blocks": [
+                   figure, {"type": "or"}, {**figure, "figure": {**figure["figure"], "new_drawing": True}}]}}
+    result = answer.assemble(paper_, entries, key, sources, [])
+    assert [item["ref"] for item in result["figures"].values()] == [key_ref, paper_ref, None]
+    entries["2"]["blocks"][-1] = figure
+    result = answer.assemble(paper_, entries, key, sources, [])
+    assert result["figures"]["f3"]["ref"] == alternative_ref
+
+
 def test_tidy_makes_the_safe_fixes():
     copy = _copy_with([
         {"type": "bullet", "label": "Hydrate:", "text": "• Na_2CO_3· 10H_2O loses water , slowly ( on  heating )."},

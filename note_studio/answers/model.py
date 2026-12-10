@@ -72,7 +72,7 @@ REF = {"file": "paper" | "key", "page": 4, "box": [x0, y0, x1, y1]}   # PDF: box
 REF = {"file": "paper" | "key", "image": 3}                           # Word: Source.pictures[*].index (from 1)
 
 ---------------------------------------------------------------------------- COPY
-What the Word file shows; docx_writer.build() writes exactly this.
+Answer content and paper metadata for docx_writer.build().
 COPY = {
   "header": "CBSE Class 10 · Science · Code No. 31/1/1",        # header line, bold 10 pt, centred
   "title": "SCIENCE — CBSE CLASS 10 · 2025 · Code No. 31/1/1",  # bold 15 pt, centred
@@ -84,8 +84,8 @@ COPY = {
 }
 COPY_QUESTION = {
   "number": "5",
-  "suffix": "",                      # "" | " (Main & OR)" | " (a) to (d)"  (printed after "Q.5")
-  "marks": "1 Mark",                 # printed in brackets: "[1 Mark]"
+  "suffix": "",                      # "" | " (Main & OR)" | " (a) to (d)"
+  "marks": "1 Mark",                 # marks metadata for quality checks
   "ans": ["(b) Displacement reaction"],   # the Ans block: final answer(s) only, one line per
                                      # sub-part; internal choice always ["Main: ...", "OR: ..."]
   "blocks": [BLOCK, ...],            # the explanation (adds reasons; never repeats the Ans text)
@@ -158,6 +158,24 @@ class Run:
 
 
 _MATH = re.compile(r"\[\[MATH_(INLINE|BLOCK)\s*:\s*(.*?)\]\]", re.S)
+_TEX_DELIMITED = re.compile(r"\\\((.+?)\\\)|\\\[(.+?)\\\]|(?<!\\)\$\$(.+?)(?<!\\)\$\$|"
+                            r"(?<![\\$])\$(?![\s$])([^$\n]+?)(?<!\\)\$(?![\d$])", re.S)
+_TEX_GROUP = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
+_TEX_ARG = rf"(?:{_TEX_GROUP}|\\[A-Za-z]+|[A-Za-z0-9])"
+_BARE_TEX = re.compile(rf"\\[dt]?frac\s*{_TEX_ARG}\s*{_TEX_ARG}|"
+                       rf"\\lim(?![A-Za-z])(?:\s*\\(?:no)?limits)?\s*_\s*{_TEX_ARG}")
+_BARE_TEX_TEXT = re.compile(rf"\\text\s*({_TEX_GROUP})")
+_FRACTIONS = {"½": (1, 2), "⅓": (1, 3), "⅔": (2, 3), "¼": (1, 4), "¾": (3, 4), "⅕": (1, 5),
+              "⅖": (2, 5), "⅗": (3, 5), "⅘": (4, 5), "⅙": (1, 6), "⅚": (5, 6), "⅛": (1, 8),
+              "⅜": (3, 8), "⅝": (5, 8), "⅞": (7, 8)}
+_MATH_BASE = r"(?:\d+(?:\.\d+)?|[A-Za-z])"
+_MATH_EXP = r"(?:\^(?:\{[-−+]?\w+\}|[-−+]?\d+|[A-Za-z])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)"
+_SLASH_FRACTION = re.compile(rf"(?<![\w./^])({_MATH_BASE}{_MATH_EXP}?)\s*[/⁄]\s*"
+                             rf"({_MATH_BASE}{_MATH_EXP}?)(?![\w/^]|\.\d|\s*[/⁄])")
+_POWER = re.compile(rf"(?<![\w.^])({_MATH_BASE}|[A-Za-z]{{2,4}})({_MATH_EXP})(?![\w^])")
+_ELEMENT = re.compile(r"[A-Z][a-z]?")
+_CHARGE_END = re.compile(r"[+−-](?!\w)")
+_EXPONENT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺−", "0123456789-+-")
 _SIGNS = "+-" + MINUS
 # A script: braces, or digits with an optional trailing sign (superscripts only), a lone sign, one letter.
 _SUB = re.compile(r"_(?:\{([^{}]*)\}|(\d+)|([A-Za-z]))")
@@ -203,20 +221,85 @@ def _plain_runs(text: str, bold: bool) -> list[Run]:
     return out
 
 
-def runs(text: str, bold: bool = False) -> list[Run]:
+def math_markup(text: str, *, plain_math: bool = False) -> str:
+    """Recover omitted math tags. Read slash fractions and plain powers in mathematical lines."""
+    def tag(latex, kind="INLINE"):
+        return f"[[MATH_{kind}: {latex}]]"
+
+    def delimited(match):
+        index, latex = next((i, value) for i, value in enumerate(match.groups()) if value is not None)
+        return tag(latex, "BLOCK" if index in (1, 2) else "INLINE")
+
+    def bare(match):
+        latex = match[0]
+        if latex.startswith(r"\lim"):
+            return tag(latex)
+        # Word's parser reads the two operands directly after the command.
+        operands = re.findall(_TEX_ARG, re.sub(r"^\\[dt]?frac\s*", "", latex))
+        return tag(r"\frac" + "".join(arg if arg.startswith("{") else "{" + arg + "}" for arg in operands))
+
+    def power(base, exponent):
+        return f"{base}^{{{exponent.lstrip('^').strip('{}').translate(_EXPONENT)}}}"
+
+    def term(source):
+        matched = _POWER.fullmatch(source)
+        return power(*matched.groups()) if matched else source
+
+    def fraction(match):
+        if match.string[:match.start()].rstrip().endswith(("/", "⁄")):
+            return match[0]                 # a date or a chain of divisions
+        return tag(rf"\frac{{{term(match[1])}}}{{{term(match[2])}}}")
+
+    def exponent(match):
+        if _ELEMENT.fullmatch(match[1]) and _CHARGE_END.match(match.string, match.end()):
+            return match[0]                 # retain the sign in ionic charges such as O^2-
+        return tag(power(*match.groups()))
+
+    def tex_text(match):
+        words = match[1][1:-1]
+        if match.start() and match.string[match.start() - 1].isspace():
+            words = words.lstrip()
+        if match.end() < len(match.string) and match.string[match.end()].isspace():
+            words = words.rstrip()
+        return words
+
+    text = _outside_tags(text, lambda piece: _TEX_DELIMITED.sub(delimited, piece))
+    text = _outside_tags(text, lambda piece: _BARE_TEX.sub(bare, piece))
+    text = _outside_tags(text, lambda piece: _BARE_TEX_TEXT.sub(tex_text, piece))
+    if plain_math:
+        text = _outside_tags(text, lambda piece: _SLASH_FRACTION.sub(fraction, piece))
+        text = _outside_tags(text, lambda piece: _POWER.sub(exponent, piece))
+        text = _outside_tags(text, lambda piece: re.sub(f"[{''.join(_FRACTIONS)}]",
+                             lambda m: tag(r"\frac{%d}{%d}" % _FRACTIONS[m[0]]), piece))
+    return text
+
+
+def _outside_tags(text, edit):
+    pieces, pos = [], 0
+    for known in _MATH.finditer(text):
+        pieces.extend((edit(text[pos:known.start()]), known[0]))
+        pos = known.end()
+    return "".join([*pieces, edit(text[pos:])])
+
+
+def runs(text: str, bold: bool = False, *, plain_math: bool = False) -> list[Run]:
     """INLINE MARKUP -> Word runs, in order. ``bold`` makes every run bold (an Ans line);
     **…** turns bold on inside otherwise regular text. Empty runs are dropped; neighbouring
     runs of the same look are merged."""
     out: list[Run] = []
     pos = 0
-    text = str(text or "")
+    text = math_markup(str(text or ""), plain_math=plain_math)
+    emphasised = False
     for found in _MATH.finditer(text):
-        out.extend(_bold_runs(text[pos:found.start()], bold))
+        before = text[pos:found.start()]
+        out.extend(_bold_runs(before, bold, emphasised))
+        if before.count("**") % 2:
+            emphasised = not emphasised
         latex = found.group(2).strip()
         if latex:
-            out.append(Run(latex, bold, "", "block" if found.group(1) == "BLOCK" else "inline"))
+            out.append(Run(latex, bold or emphasised, "", "block" if found.group(1) == "BLOCK" else "inline"))
         pos = found.end()
-    out.extend(_bold_runs(text[pos:], bold))
+    out.extend(_bold_runs(text[pos:], bold, emphasised))
     merged: list[Run] = []
     for run in out:
         if not run.text:
@@ -228,10 +311,10 @@ def runs(text: str, bold: bool = False) -> list[Run]:
     return merged
 
 
-def _bold_runs(text: str, bold: bool) -> list[Run]:
+def _bold_runs(text: str, bold: bool, emphasised: bool = False) -> list[Run]:
     out: list[Run] = []
     for index, piece in enumerate(text.split("**")):
-        out.extend(_plain_runs(piece, bold or index % 2 == 1))
+        out.extend(_plain_runs(piece, bold or (emphasised != (index % 2 == 1))))
     return out
 
 

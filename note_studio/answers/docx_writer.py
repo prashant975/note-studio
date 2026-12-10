@@ -13,12 +13,12 @@ The steps of build():
    update fields.
 5. Body: the title lines, then each section and question, block by block (§1.7). Every
    line is exactly 22 pt, or a whole number of 22 pt lines, so the text sits on the rules.
-   Black is for structure (titles, Q lines, "Ans.", "— OR —"), navy for answer content.
+   Black is for structure, navy for answer content. Question numbers are centred, with
+   one blank rule between answers and sub-parts. Hindi uses bare numbers and answer text.
 6. The fixes of §3:
    - a TAB after "Ans.", "•" and a step's marker, so wrapped lines line up with the text;
    - sub/superscripts are real ``vertAlign`` runs that keep the bold of their run;
-   - 44 pt (two ruled lines) before a question or a section heading instead of two empty
-     lines, so a page never starts with blank lines, and no empty line at the end;
+   - spacing before the next answer, so a page never starts with blank lines;
    - captions numbered in order of appearance ("Fig. 1: …");
    - pictures 4-14 cm wide and at most 9 cm tall, in a slot of whole ruled lines;
    - native Word equations (equation_kit); a line holding tall maths is two lines high;
@@ -60,6 +60,8 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Emu, Pt, RGBColor, Twips
 
 from . import model
+from .answer import split_choice
+from .paper import question_number
 
 NAVY = RGBColor.from_string(model.NAVY_HEX)
 BLACK = RGBColor.from_string(model.BLACK_HEX)
@@ -67,7 +69,7 @@ CENTER, JUSTIFY = WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.JUSTIFY
 LINE = 440                       # twips: one ruled line (22 pt)
 LINE_PT = 22.0
 LINES_PER_PAGE = 32              # the text block is exactly 32 ruled lines
-GAP_LINES = 2                    # ruled lines before a question (instead of two empty lines)
+GAP_LINES = 1                    # one blank rule between answers
 PAGE = {"width": 11906, "height": 16838, "top": 1440, "bottom": 1318, "left": 1760, "right": 720,
         "header": 200, "footer": 160}
 TEXT_WIDTH = PAGE["width"] - PAGE["left"] - PAGE["right"]       # 9426 twips
@@ -86,6 +88,8 @@ EMU_PER_MM = 36000
 # that shows the file: Word (the download) and Google Docs (which prints the PDF).
 PRINTERS = ("word", "google")
 RULE_LIFT_PT = {"word": 3.4, "google": 8.5}
+# At 12 pt the Devanagari headline sits about 7.5 pt above the alphabetic baseline.
+HINDI_HEADLINE_PT = 7.5
 # Google Docs prints a set line height 1.73 % taller (440 twips print as 22.38 pt, measured
 # 9 Dec 2026), so its copy asks for 433 twips to print 22.02 pt, on the rules all down the page.
 # It also makes a line taller to hold a picture or one of its own equations, so in its copy the
@@ -106,9 +110,14 @@ TABLE_SIZE = 11
 DEVANAGARI = re.compile(r"[ऀ-ॿ꣠-ꣿ᳐-᳿]")
 DEVANAGARI_FONT = "Nirmala UI"
 # Exact 22 pt clips tall maths: these get two ruled lines.
-_TALL = re.compile(r"\\(?:[dtc]?frac|sqrt|sum|prod|i{1,3}nt|oint|over|binom)(?![A-Za-z])")
+_TALL = re.compile(r"\\(?:[dtc]?frac|sqrt|sum|prod|i{1,3}nt|oint|over|binom)(?![A-Za-z])|"
+                   r"\\lim\s*(?:\\limits\s*)?_")
 _GROUP = r"(?:\{[^{}]*\}|\\[A-Za-z]+|[^\s{}\\])"
 _STACKED = re.compile(r"_\s*" + _GROUP + r"\s*\^|\^\s*" + _GROUP + r"\s*_")
+_PART = re.compile(r"^\s*(?:\*\*)?\(([\w]{1,4})\)(?=\s|\*\*|$|[:.])")
+_HINDI_ANSWER_PREFIX = re.compile(r"^(\([\w]{1,4}\)\s+)?(?:\*\*)?"
+                                  r"(?:ans(?:wer)?\s*[.:：]|उत्तर\s*[.:：–—-])(?:\*\*)?\s*", re.I)
+_EQUATION_SYNTAX = re.compile(r"(?:\b[A-Za-z]\b|\b(?:sin|cos|tan|log|ln)\b|[\s\d.+−\-*/=<>()\[\]{}|×÷≈≤≥→∴,])+")
 # "Fig. 3:", "Figure x.", "Fig 2.1 -", "Fig:" at the start of a caption (replaced by the real number).
 _FIG_PREFIX = re.compile(
     r"^\s*(?:fig(?:ure)?s?|चित्र)"
@@ -539,6 +548,21 @@ def _tidy_math(omath) -> None:
             size.addprevious(color)
 
 
+def _display_limits(omath) -> None:
+    """Move the approach expression under the upright limit operator in display equations."""
+    for script in list(omath.iter(qn("m:sSub"))):
+        base = script.find(qn("m:e"))
+        lower = script.find(qn("m:sub"))
+        if base is None or lower is None or len(base) != 1:
+            continue
+        name = base.find(f"{qn('m:r')}/{qn('m:t')}")
+        if name is not None and name.text == "lim":
+            limit = OxmlElement("m:limLow")
+            lower.tag = qn("m:lim")
+            limit.extend((base, lower))
+            script.getparent().replace(script, limit)
+
+
 def _float_picture(run, spec: dict, picture: bytes | None = None) -> None:
     """Add a header picture inline, then swap it for the reference's ``wp:anchor``."""
     source = io.BytesIO(picture) if picture is not None else str(ASSETS / spec["file"])
@@ -645,6 +669,7 @@ class _Writer:
         self.placed = self.boxes = self.tables = 0
         self.after_table = False
         self.printer = "word"
+        self.hindi = copy.get("language") == "hindi"
         self.lang = "sa-IN" if copy.get("language") == "sanskrit" else "hi-IN"
         self.kinds = {"subhead": self.subhead, "bullet": self.bullet, "step": self.step, "equation": self.equation,
                       "final": self.final, "text": self.text, "table": self.table, "figure": self.figure,
@@ -670,7 +695,8 @@ class _Writer:
         header.is_linked_to_previous = False
         ruled = header.paragraphs[0]                     # the template's paragraph, style Header
         ruled.style = self.doc.styles["Header"]
-        _float_picture(ruled.add_run(), RULED, ruled_png(RULE_LIFT_PT[self.printer]))
+        lift = RULE_LIFT_PT[self.printer] + (HINDI_HEADLINE_PT if self.hindi else 0)
+        _float_picture(ruled.add_run(), RULED, ruled_png(lift))
         corner, faded = pw_pictures() if logo else (None, None)
         if faded:
             _float_picture(ruled.add_run(), self.watermark_spec(faded), faded)
@@ -727,34 +753,51 @@ class _Writer:
                 previous = "question"
 
     def question(self, question: dict, *, before: int) -> None:
-        head = f"Q.{str(question.get('number')).strip()}{question.get('suffix') or ''}"
-        marks = str(question.get("marks") or "").strip()
-        pieces = [(model.runs(head + ("  " if marks else ""), bold=True), BLACK, 13)]
-        if marks:
-            pieces.append((model.runs(f"[{marks}]", bold=True), BLACK, 11))
-        self.line(pieces, keep=True, before=before)
+        number = question_number(question["number"]) or str(question["number"]).strip()
+        if self.hindi:
+            number = re.sub(r"(?<=\d)\s+(?=\()", "", number)
+        head = number if self.hindi else f"Q.{number}"
+        self.line([(model.runs(head, bold=True), BLACK, 13)], align=CENTER, keep=True, before=before)
         self.answer(question.get("ans") or [])
+        previous_part = ""
         for block in question.get("blocks") or []:
-            self.kinds[block["type"]](block)
+            kind = block["type"]
+            if kind == "or":
+                previous_part = ""
+            if kind == "subhead":
+                part = _PART.match(str(block.get("text") or ""))
+                if part:
+                    label = part[1].casefold()
+                    self.subhead(block, before=GAP_LINES if previous_part and previous_part != label else 0)
+                    previous_part = label
+                    continue
+            self.kinds[kind](block)
 
     def answer(self, ans: list) -> None:
-        """"Ans.<TAB>" then the answer, bold navy; one more line per sub-part. Only the last
-        line keeps with the next (§1.7 keepNext logic)."""
+        """Bold navy answers, with a blank rule between separately labelled sub-parts."""
         lines = [str(a).strip() for a in ans if str(a).strip()]
+        if self.hindi:
+            lines = [text for line in lines if (text := _HINDI_ANSWER_PREFIX.sub(r"\1", line).strip())]
+        previous_part = ""
         for index, text in enumerate(lines):
             keep = index == len(lines) - 1
-            runs = model.runs(text, bold=True)
-            if index == 0:
+            runs = model.runs(text, bold=True, plain_math=True)
+            part = _PART.match(text)
+            label = part[1].casefold() if part else split_choice(text)[0]
+            before = GAP_LINES if previous_part and label and previous_part != label else 0
+            previous_part = label
+            if index == 0 and not self.hindi:
                 left, hanging = INDENT["ans"]
                 self.line([([model.Run("Ans.\t", True)], BLACK, 12), (runs, NAVY, 12)],
                           left=left, hanging=hanging, tab=left, keep=keep)
             else:
-                self.line([(runs, NAVY, 12)], left=INDENT["ans_more"][0], keep=keep)
+                left = 0 if self.hindi else INDENT["ans_more"][0]
+                self.line([(runs, NAVY, 12)], left=left, keep=keep, before=before)
 
     # ---- blocks
-    def subhead(self, block: dict) -> None:
+    def subhead(self, block: dict, *, before: int = 0) -> None:
         self.line([(model.runs(str(block.get("text") or "").strip(), bold=True), NAVY, 12)],
-                  left=INDENT["subhead"][0])
+                  left=INDENT["subhead"][0], before=before, keep=True)
 
     def bullet(self, block: dict) -> None:
         left, hanging = INDENT["bullet"]
@@ -782,10 +825,15 @@ class _Writer:
         return pieces
 
     def equation(self, block: dict) -> None:
-        self.line([(model.runs(str(block.get("text") or "").strip()), NAVY, 12)], align=CENTER)
+        runs = model.runs(str(block.get("text") or "").strip(), plain_math=True)
+        if len(runs) > 1 and any(run.math for run in runs) and all(
+                run.math or (not run.script and _EQUATION_SYNTAX.fullmatch(run.text)) for run in runs):
+            runs = [model.Run(" ".join(run.text for run in runs), math="block")]
+        self.line([(runs, NAVY, 12)], align=CENTER)
 
     def final(self, block: dict) -> None:
-        self.line([(model.runs(str(block.get("text") or "").strip(), bold=True), NAVY, 12)], left=INDENT["final"][0])
+        self.line([(model.runs(str(block.get("text") or "").strip(), bold=True, plain_math=True), NAVY, 12)],
+                  left=INDENT["final"][0])
 
     def text(self, block: dict) -> None:
         self.line([(model.runs(str(block.get("text") or "").strip()), NAVY, 12)], left=INDENT["text"][0],
@@ -841,7 +889,7 @@ class _Writer:
             image = DocxImage.from_file(str(path))
         except Exception:                # not a picture Word can show: the box takes its place
             return False
-        trimmed = trimmed_picture(path)
+        trimmed = trimmed_picture(path) if result.get("source") == "ai" else None
         picture, px_width, px_height = trimmed or (path.read_bytes(), image.px_width, image.px_height)
         width, height = picture_size(px_width, px_height, result.get("width_cm"))
         slot = math.ceil(Cm(height).pt / LINE_PT) + 1
@@ -903,6 +951,10 @@ class _Writer:
         fractions), centred or at the line's left as the line is."""
         every = [run for runs, _, _ in pieces for run in runs]
         display = ("center" if align == CENTER else "left") if len(every) == 1 and every[0].math else ""
+        if self.printer == "google" and not display and any(run.math and _tall(run.text) for run in every):
+            self.print_mixed_line(pieces, left=left, hanging=hanging, align=align, keep=keep,
+                                  before=before, tab=tab, underline=underline)
+            return
         lines = 2 if self.tall(every, bool(display)) else 1
         paragraph = self.paragraph(left=left, hanging=hanging, align=align, keep=keep, lines=lines, before=before,
                                    tab=tab)
@@ -917,6 +969,27 @@ class _Writer:
         size = max((size for _, _, size in pieces), default=12)
         self.lines += before + lines * _wrapped(every, TEXT_WIDTH - left, size)
         return paragraph
+
+    def print_mixed_line(self, pieces: list, *, left: int, hanging: int, align, keep: bool | None,
+                         before: int, tab: int, underline: bool) -> None:
+        """Give tall inline maths a display line in the PDF so fractions stay stacked."""
+        groups, text = [], []
+        for runs, color, size in pieces:
+            for run in runs:
+                piece = ([run], color, size)
+                if run.math and _tall(run.text):
+                    if text:
+                        groups.append(text)
+                        text = []
+                    groups.append([piece])
+                elif run.text.strip() or text:
+                    text.append(piece)
+        if text:
+            groups.append(text)
+        for i, group in enumerate(groups):
+            self.line(group, left=left, hanging=hanging if i == 0 else 0, align=align,
+                      keep=True if i < len(groups) - 1 else keep, before=before if i == 0 else 0,
+                      tab=tab if i == 0 else 0, underline=underline)
 
     def cell_line(self, paragraph, pieces: list, width: int, *, keep: bool | None = None) -> int:
         """One line inside a table cell; returns about how many ruled lines it takes."""
@@ -949,7 +1022,7 @@ class _Writer:
         text when equation_kit cannot build it. In the Google copy maths inside a line is text
         (Google makes a line taller to hold one of its equations)."""
         kit = _maths()
-        if self.printer == "google":
+        if self.printer == "google" and not (display and _tall(run.text)):
             self.maths_text(paragraph, run, color=color, size=size)
             return
         latex, words = prepare_latex(run.text)
@@ -962,6 +1035,8 @@ class _Writer:
             return
         _tidy_math(omath)
         finish_math(omath, words, bold=run.bold)
+        if r"\nolimits" not in run.text:
+            _display_limits(omath)
         if display:
             holder = OxmlElement("m:oMathPara")
             properties = OxmlElement("m:oMathParaPr")

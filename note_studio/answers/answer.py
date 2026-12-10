@@ -211,6 +211,8 @@ def system(paper: dict, *, rules: str, key_kind: str, diagrams: str) -> str:
         "",
         'THE ANS BLOCK ("ans": a list of lines)',
         "- The final answer(s) only, short, one line per sub-part: \"(a) …\", \"(b) …\". A one-part question has one line.",
+        '- Write the answers and their working. Omit question text, printed marks such as [2] and "Ans." prefixes. '
+        "Keep the original answer part labels, including Roman numerals.",
         f'- Internal choice (the question has "or"): answer BOTH. ans is exactly ["{main}: <final answer>", '
         f'"{other}: <final answer>"].',
         '- MCQ: the option letter in brackets plus the option\'s exact text, e.g. "(b) Displacement reaction".',
@@ -228,7 +230,7 @@ def system(paper: dict, *, rules: str, key_kind: str, diagrams: str) -> str:
         '- {"type": "step", "marker": "1.", "label": "Given:", "text": "…"}: numbered steps "1.", "2." … '
         '(never a bullet that starts "1.").',
         '- {"type": "equation", "text": "Zn(s) + CuSO_4(aq) → ZnSO_4(aq) + Cu(s)"}: one equation on its own line.',
-        '- {"type": "final", "text": "∴ v = −37.5 cm; m = −1.5"}: a numerical\'s final result with unit and sign.',
+        '- {"type": "final", "text": "∴ [[MATH_INLINE: v = -37.5\\,\\mathrm{cm}]]"}: a numerical\'s final result.',
         '- {"type": "text", "text": "…"}: a plain paragraph (letters, essays, notices, stories, translations), '
         "one block per paragraph or address line.",
         '- {"type": "table", "rows": [["Basis", "Acids", "Bases"], ["Taste", "Sour", "Bitter"]], "header": true}: '
@@ -282,10 +284,13 @@ def system(paper: dict, *, rules: str, key_kind: str, diagrams: str) -> str:
         "conditions written \"—(Heat)→\" (an em dash, the condition in brackets, an arrow), coefficients joined to the "
         "formula (2NaCl, 2H_2O, ½O_2). No colour notes inside an equation: describe colours in the text.",
         "- Formulas in text use this markup: H_2O, CO_2, SO_4^{2-}, Cu^{2+}, Na^+, e^-, CuSO_4·5H_2O (a middle dot, no "
-        "spaces), ^{235}U, 10^{-12}, F_1. Never a formula written plain (H2O, CO2).",
+        "spaces), ^{235}U, F_1. Never a formula written plain (H2O, CO2).",
         "- Maths: [[MATH_INLINE: latex]] inside a sentence; a displayed equation is an \"equation\" block whose whole "
         "text is one [[MATH_BLOCK: latex]]. Real LaTeX inside the tag; never nest tags; close every tag with ]]. "
-        "Outside the tags, no LaTeX and no $…$.",
+        "Use these tags in final answer lines, explanations and table cells too. Use \\frac{a}{b} for fractions, "
+        "\\lim_{x\\to a} for limits and x^{n} for mathematical powers, including in biology. "
+        "Keep chemical formula subscripts and ionic charges in the chemical notation above. Outside the maths "
+        "tags, use plain text.",
         "- **bold** for a key term in a bullet's text, sparingly. The minus sign is \"−\". Use the symbols "
         "→ ⇌ ↑ ↓ ∴ × ÷ ° Ω Δ λ μ π √ ≤ ≥ ≠ ±.",
         "",
@@ -299,8 +304,11 @@ def system(paper: dict, *, rules: str, key_kind: str, diagrams: str) -> str:
         "\"caption\": a short title (the copy numbers it); \"ref\": see below}.",
         "- ref: only when the question paper or the key file already shows this exact diagram. A PDF: "
         '{"file": "paper" or "key", "page": n, "box": [x0, y0, x1, y1]} with the box in 0–1000 of that page, '
-        'tight around the diagram. A Word file: {"file": "paper" or "key", "image": n}, where its text shows '
-        '"[PICTURE n]". Otherwise leave ref out.',
+        'enclosing the complete diagram including its labels, frame and legend. A Word file: '
+        '{"file": "paper" or "key", "image": n}, where its text shows "[PICTURE n]". '
+        "Always supply the reference when the required diagram is already present, using the key first if both "
+        "files have it. The copy uses the exact drawing. If the source shows only a prompt and the answer needs "
+        'a different figure, set "new_drawing": true and omit ref.',
     ]
     if key_words:
         lines += [
@@ -337,7 +345,8 @@ def schema() -> dict:
         "box": {"type": "array", "items": {"type": "number"}}, "image": {"type": "integer"}}}
     figure = {"type": "object", "properties": {
         "kind": {"type": "string", "enum": list(model.FIGURE_KINDS)}, "description": {"type": "string"},
-        "labels": {"type": "array", "items": {"type": "string"}}, "caption": {"type": "string"}, "ref": ref},
+        "labels": {"type": "array", "items": {"type": "string"}}, "caption": {"type": "string"}, "ref": ref,
+        "new_drawing": {"type": "boolean"}},
         "required": ["kind", "description", "labels", "caption"]}
     block = {"type": "object", "properties": {
         "type": {"type": "string", "enum": list(model.BLOCK_TYPES)}, "text": {"type": "string"},
@@ -479,7 +488,8 @@ def _figure_request(block: dict) -> dict | None:
         if label and label not in labels:
             labels.append(label)
     return {"kind": kind if kind in model.FIGURE_KINDS else "other", "description": description,
-            "labels": labels[:24], "caption": _line(raw.get("caption")), "ref": raw.get("ref")}
+            "labels": labels[:24], "caption": _line(raw.get("caption")), "ref": raw.get("ref"),
+            "new_drawing": raw.get("new_drawing") is True}
 
 
 def _table_rows(rows) -> list[list[str]]:
@@ -778,6 +788,27 @@ def _sections(paper: dict) -> list[tuple[dict, list[dict]]]:
     return [(s, found[str(s.get("id") or "")]) for s in order if found[str(s.get("id") or "")]]
 
 
+def _figure_refs(blocks: list[dict], question: dict, key_answer: dict | None, sources: dict) -> dict:
+    """Recover an omitted reference when a single source drawing fits a single request."""
+    requests = {i: block["figure"] for i, block in enumerate(blocks) if block.get("type") == "figure"}
+    if not requests:
+        return {}
+    refs = {i: clean_ref(request.get("ref"), sources) for i, request in requests.items()}
+    split = next((i for i, block in enumerate(blocks) if block.get("type") == "or"), len(blocks))
+    choice = question.get("or") or {}
+    key_refs = [] if choice else (key_answer or {}).get("figures") or []
+    key_refs = [ref for value in key_refs if (ref := clean_ref(value, sources))]
+    groups = (([i for i in requests if i < split], key_refs or [question.get("figure")]),
+              ([i for i in requests if i > split], [choice.get("figure")]))
+    for group, candidates in groups:
+        if len(group) != 1:
+            continue
+        i = group[0]
+        if refs[i] is None and not requests[i].get("new_drawing") and len(candidates) == 1:
+            refs[i] = clean_ref(candidates[0], sources)
+    return refs
+
+
 def assemble(paper: dict, entries: dict, key: dict | None, sources: dict, doubts: list[dict]) -> dict:
     """The COPY from the answers ({number key: entry}), in paper order."""
     language = language_of(paper)
@@ -791,8 +822,9 @@ def assemble(paper: dict, entries: dict, key: dict | None, sources: dict, doubts
             answer = key_answer(key, question["number"]) if key else None
             if answer:
                 doubts += _follow_key(entry, question, answer, language)
+            refs = _figure_refs(entry["blocks"], question, answer, sources)
             blocks = []
-            for block in entry["blocks"]:
+            for i, block in enumerate(entry["blocks"]):
                 if block.get("type") != "figure":
                     blocks.append(block)
                     continue
@@ -802,7 +834,7 @@ def assemble(paper: dict, entries: dict, key: dict | None, sources: dict, doubts
                 figures[ident] = {"kind": request["kind"], "description": request["description"],
                                   "labels": request["labels"],
                                   "caption": f"{FIGURE_WORD[language]} {len(figures) + 1}" + (f": {caption}" if caption else ""),
-                                  "ref": clean_ref(request.get("ref"), sources), "question": str(question["number"])}
+                                  "ref": refs[i], "question": str(question["number"])}
                 blocks.append({"type": "figure", "id": ident})
             shown.append({"number": str(question["number"]), "suffix": suffix(question, language),
                           "marks": str(question.get("marks_text") or "").strip() or model.marks_text(question.get("marks")),

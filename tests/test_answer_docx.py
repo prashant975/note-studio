@@ -202,11 +202,10 @@ def test_no_meta_line_when_it_is_empty(tmp_path):
 def test_question_and_answer_lines(built):
     _, _, doc = built
     q1 = _find(doc, "Q.1")
-    assert q1.text == "Q.1  [1 Mark]" and q1.paragraph_format.keep_with_next is True
-    number, marks = q1.runs
+    assert q1.text == "Q.1" and q1.paragraph_format.keep_with_next is True and q1.alignment == 1
+    number, = q1.runs
     assert number.bold and number.font.size.pt == 13 and number.font.color.rgb == BLACK
-    assert marks.text == "[1 Mark]" and marks.bold and marks.font.size.pt == 11 and marks.font.color.rgb == BLACK
-    assert _find(doc, "Q.2").text == "Q.2 (Main & OR)  [1 Mark]"
+    assert _find(doc, "Q.2").text == "Q.2"
 
     ans = _find(doc, "Ans.\t(b)")
     fmt = ans.paragraph_format
@@ -262,7 +261,7 @@ def test_gaps_are_space_before_and_nothing_trails(built):
     _, _, doc = built
     before = {start: _find(doc, start).paragraph_format.space_before.pt
               for start in ("Q.1", "Q.2", "SECTION — B", "Q.3", "Q.4", "SECTION — A")}
-    assert before == {"Q.1": 0, "Q.2": 44, "SECTION — B": 44, "Q.3": 0, "Q.4": 44, "SECTION — A": 0}
+    assert before == {"Q.1": 0, "Q.2": 22, "SECTION — B": 22, "Q.3": 0, "Q.4": 22, "SECTION — A": 0}
     empty = [p for p in doc.paragraphs[5:] if not p.text.strip() and not p._p.xpath(".//w:drawing | .//m:oMath")]
     assert empty == []                                # no empty lines after the title's two
     last = doc.element.body[-2]
@@ -297,7 +296,7 @@ def test_scripts_inside_a_bold_label_stay_bold(tmp_path):
 def test_maths_are_native_equations_and_tall_maths_take_two_lines(built):
     _, stats, doc = built
     body = doc.element.body
-    assert stats["equations"] == len(body.xpath(".//m:oMath")) == 2
+    assert stats["equations"] == len(body.xpath(".//m:oMath")) == 3
     display = body.xpath(".//m:oMathPara")
     assert len(display) == 1
     holder = display[0].getparent()
@@ -400,8 +399,10 @@ def test_the_copy_google_prints_keeps_every_line_on_its_rule(tmp_path):
         assert anchor.find("wp:wrapNone", NS) is not None
         holder = anchor.getparent().getparent().getparent()
         assert holder.tag == qn("w:p") and not "".join(t.text or "" for t in holder.iter(qn("w:t"))).strip()
-    text = next(p for p in doc.paragraphs if p.text.startswith("So "))
-    assert "∠ OTP = 90°" in text.text and "(p − 5q)/(2q)" in text.text
+    index = next(i for i, p in enumerate(doc.paragraphs) if p.text.startswith("So "))
+    text, fraction, continuation = doc.paragraphs[index:index + 3]
+    assert "∠ OTP = 90°" in text.text and fraction._p.xpath(".//wp:anchor")
+    assert continuation.text.strip() == "is rational."
     runs = text.runs                         # a line of Cambria Math alone prints lower: Calibri leads it
     maths = [i for i, r in enumerate(runs) if r.font.name == "Cambria Math"]
     assert maths and all(runs[i - 1].text.endswith("​") or runs[i - 1].font.name == "Cambria Math"
@@ -465,6 +466,13 @@ def test_a_framed_picture_with_empty_margins_is_trimmed_before_it_is_sized(tmp_p
     _, _, doc = _build(tmp_path, figures={"f1": _figure(path)})
     extent = doc.element.body.xpath(".//wp:inline/wp:extent")[0]
     assert int(extent.get("cx")) == Cm(12.6).emu and int(extent.get("cy")) > Cm(2).emu
+    for printer in docx_writer.PRINTERS:
+        _, _, original = _build(tmp_path, figures={"f1": _figure(path, source="file")}, printer=printer)
+        pictures = [node for node in original.element.body.iter(qn("wp:docPr"))
+                    if node.get("name") in ("diagram", "Picture 1")]
+        holder, = (node.getparent() for node in pictures)
+        rid = next(holder.iter(qn("a:blip"))).get(qn("r:embed"))
+        assert original.part.related_parts[rid].blob == path.read_bytes()
     graph = Image.new("RGB", (600, 400), "white")                # axes along two edges are not a frame
     draw = ImageDraw.Draw(graph)
     draw.line((5, 395, 595, 395), fill="black", width=3)
@@ -559,15 +567,59 @@ def test_a_copy_with_problems_is_refused_in_plain_words(tmp_path):
         docx_writer.build(None, {}, tmp_path / "bad.docx")
 
 
-def test_hindi_text_gets_a_devanagari_font(tmp_path):
+@pytest.mark.parametrize("printer", docx_writer.PRINTERS)
+def test_hindi_uses_bare_numbers_and_writes_along_the_headline(tmp_path, printer):
     copy = copying.deepcopy(model.SAMPLE_COPY)
     copy["language"] = "hindi"
-    copy["sections"][0]["questions"][0]["ans"] = ["(ख) विस्थापन अभिक्रिया"]
-    _, _, doc = _build(tmp_path, copy)
-    ans = _find(doc, "Ans.\t(ख)")
+    question = copy["sections"][0]["questions"][0]
+    question.update(number="Q.1 (i)", ans=["Ans. (क) प्रकाश", "(ख) उत्तर: विस्थापन अभिक्रिया"])
+    _, _, doc = _build(tmp_path, copy, printer=printer)
+    assert _find(doc, "1(i)").text == "1(i)"
+    assert _find(doc, "(क) प्रकाश").paragraph_format.left_indent.twips == 0
+    ans = _find(doc, "(ख)")
+    assert ans.text == "(ख) विस्थापन अभिक्रिया"
+    assert ans.paragraph_format.space_before.pt == 22
     hindi = next(r for r in ans.runs if "विस्थापन" in r.text)
     fonts = hindi._r.rPr.rFonts
     assert {fonts.get(qn(k)) for k in ("w:ascii", "w:hAnsi", "w:cs")} == {"Nirmala UI"}
     assert hindi._r.rPr.find(qn("w:cs")) is not None and hindi._r.rPr.find(qn("w:szCs")).get(qn("w:val")) == "24"
     assert hindi._r.rPr.find(qn("w:bCs")) is not None
-    assert ans.runs[0]._r.rPr.find(qn("w:cs")) is None          # "Ans." stays Calibri
+    header = doc.sections[0].header
+    ruled = header._element.findall(".//wp:anchor", NS)[0]
+    rid = next(ruled.iter(qn("a:blip"))).get(qn("r:embed"))
+    lift = docx_writer.RULE_LIFT_PT[printer] + docx_writer.HINDI_HEADLINE_PT
+    assert header.part.related_parts[rid].blob == docx_writer.ruled_png(lift)
+
+
+def test_saved_untagged_fractions_limits_and_powers_remain_editable(tmp_path):
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    question = copy["sections"][0]["questions"][0]
+    question["ans"] = [r"\frac {16} {5} \text{ (or } 3.2\text{)}"]
+    question["blocks"] = [{"type": "equation", "text": r"\lim_{x\to0}\frac{\sin x}{x} = 1"},
+                          {"type": "equation", "text": r"y = x²/3"},
+                          {"type": "text", "text": r"A value of \(\frac{1}{3}\) follows."}]
+    _, _, doc = _build(tmp_path, copy)
+    ans = _find(doc, "Ans.\t")
+    assert ans.text.endswith(" (or 3.2)") and ans._p.xpath(".//m:f")
+    limit = doc.element.body.xpath(".//m:limLow")[0]
+    assert "".join(node.text for node in limit.findall("m:lim//m:t", NS)) == "x→0"
+    assert limit.getparent().getparent().find(".//m:f", NS) is not None
+    assert doc.element.body.xpath(".//m:f/m:num/m:sSup")
+    assert _find(doc, "A value of ")._p.xpath(".//m:f")
+    assert model.plain("O^2-") == "O²⁻"
+    assert model.runs("O^2- and 3 / 4 / 2026", plain_math=True) == [
+        model.Run("O"), model.Run("2−", script="sup"), model.Run(" and 3 / 4 / 2026")]
+
+
+def test_one_blank_rule_between_subpart_explanations(tmp_path):
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    question = copy["sections"][0]["questions"][0]
+    question["ans"] = ["(i) One", "(ii) Two"]
+    question["blocks"] = [{"type": "subhead", "text": "(i) First:"},
+                          {"type": "text", "text": "Working"},
+                          {"type": "subhead", "text": "(ii) Second:"},
+                          {"type": "text", "text": "More working"}]
+    _, _, doc = _build(tmp_path, copy)
+    assert _find(doc, "(i) First").paragraph_format.space_before.pt == 0
+    assert _find(doc, "(ii) Two").paragraph_format.space_before.pt == 22
+    assert _find(doc, "(ii) Second").paragraph_format.space_before.pt == 22

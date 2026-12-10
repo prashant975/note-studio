@@ -37,11 +37,12 @@ GUIDES = {
             "Solved answer copy (Word), in Foundation: add the question paper (PDF or Word) and, if you have it, its "
             "answer key, marking scheme or solutions. Every question is answered in the paper's language (English, Hindi "
             "or Sanskrit) in the PW answer-copy format, and an answer key you add is followed exactly; where PW AI doubts "
-            "it, the run page says so. Diagrams come from your files, else PW AI draws them and checks the labels, "
+            "it, the run page says so. Diagrams from your files keep their original drawing and labels. "
+            "When a new diagram is needed, PW AI draws it and checks the labels, "
             "else a labelled box is left for the team. You get two downloads, the Word file and its PDF, and the run "
             "page lists what the checks found. Every page carries the PW logo and a faded PW watermark, the writing "
-            "sits on the ruled lines, a formula on its own line keeps full-size fractions and diagrams are printed "
-            "larger. A solutions file without the questions works too; add the question "
+            "follows the ruled lines and question numbers appear centred without marks. Word equations are editable, "
+            "including fractions, limits and powers. A solutions file works on its own too. Add the question "
             "paper as well to have the options checked. Other categories can offer it from Settings → Categories.",
             "UPSC notes: paste the class recording link and, if there is one, add the slides. "
             "If Drive's transcript cannot be read, paste its full text under More options to skip audio extraction.",

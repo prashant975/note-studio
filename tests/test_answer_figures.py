@@ -163,10 +163,10 @@ def _size(path) -> tuple[int, int]:
 
 
 # --------------------------------------------------------------------------- pictures from the files
-def test_crop_pdf_cuts_the_box_with_a_two_percent_margin():
+def test_crop_pdf_uses_the_exact_box():
     data = figures.crop_pdf(_pdf(), 1, FIGURE_BOX)
-    with Image.open(io.BytesIO(data)) as image:          # (240 + 2 x 12) x (200 + 2 x 16) pt at 220 dpi
-        assert abs(image.width - 264 * 220 / 72) <= 2 and abs(image.height - 232 * 220 / 72) <= 2
+    with Image.open(io.BytesIO(data)) as image:
+        assert abs(image.width - 240 * 220 / 72) <= 2 and abs(image.height - 200 * 220 / 72) <= 2
     tidy = figures.tidy_picture(data)
     with Image.open(io.BytesIO(tidy)) as image:          # only the drawing (182 x 142 pt), no text, 12 px border
         assert abs(image.width - (182 * 220 / 72 + 24)) <= 6
@@ -239,6 +239,7 @@ def test_a_diagram_in_the_answer_key_pdf_is_cut_out_without_pw_ai(tmp_path):
     result = results["f1"]
     assert result["source"] == "file" and result["problems"] == [] and result["cost_inr"] == 0.0
     assert Path(result["path"]) == tmp_path / "figures" / "f1.png" and Path(result["path"]).is_file()
+    assert Path(result["path"]).read_bytes() == figures.crop_pdf(_pdf(), 1, FIGURE_BOX)
     assert result["width_cm"] == 9.0
     assert opener.made == 0
     assert ("Diagram 1 of 1 (Q27): taken from the answer key", 85) in said
@@ -247,30 +248,21 @@ def test_a_diagram_in_the_answer_key_pdf_is_cut_out_without_pw_ai(tmp_path):
 
 
 def test_a_word_files_picture_is_taken_by_its_number(tmp_path):
-    second = _png(shape=(50, 50, 500, 350))
+    second = _png(shape=(50, 50, 500, 350), mode="RGBA", background=(0, 0, 0, 0), ink=(120, 30, 180, 255))
     paper = _source("paper", "docx", b"PK word", [Picture(1, _png()), Picture(2, second)])
     copy = {"figures": {"f1": _figure("apparatus", ref={"file": "paper", "image": 2})}}
     results, opener = _resolve(tmp_path, copy, sources={"paper": paper, "key": None})
     assert results["f1"]["source"] == "file" and opener.made == 0
-    assert Path(results["f1"]["path"]).read_bytes() == figures.tidy_picture(second)
+    assert Path(results["f1"]["path"]).read_bytes() == second
 
 
-def test_a_blank_region_is_drawn_by_pw_ai_instead(tmp_path):
-    copy = {"figures": {"f1": _figure(ref={"file": "key", "page": 1, "box": BLANK_BOX})}}
-    session = FakeSession([GOOD])
-    results, opener = _resolve(tmp_path, copy, sources={"paper": None, "key": _source("key", "pdf", _pdf())},
-                               session=session)
-    assert results["f1"]["source"] == "ai" and opener.made == 1
-    assert results["f1"]["problems"] == ["The diagram on page 1 of the answer key is blank."]
-    assert len(session.prompts) == 1 and len(session.checks) == 1
-
-
-def test_a_blank_region_with_drawing_off_is_a_box(tmp_path):
+@pytest.mark.parametrize("draw", [True, False])
+def test_a_missing_source_diagram_is_reported_and_left_as_a_box(tmp_path, draw):
     copy = {"figures": {"f1": _figure(ref={"file": "key", "page": 1, "box": BLANK_BOX})}}
     results, opener = _resolve(tmp_path, copy, sources={"paper": None, "key": _source("key", "pdf", _pdf())},
-                               draw=False)
+                               draw=draw)
     assert results["f1"] == {"id": "f1", "source": "box", "path": "", "width_cm": 9.0, "cost_inr": 0.0,
-                             "problems": ["The diagram on page 1 of the answer key is blank.", figures.OFF_WORDS]}
+                             "problems": ["The diagram on page 1 of the answer key is blank."]}
     assert opener.made == 0
 
 
@@ -355,11 +347,14 @@ def test_drawing_off_makes_a_box_with_no_calls(tmp_path):
     assert opener.made == 0
 
 
-def test_maps_are_always_boxes_listing_the_places(tmp_path):
-    figure = _figure("map", ["Delhi", "Chennai"], ref={"file": "key", "page": 1, "box": FIGURE_BOX})
-    results, opener = _resolve(tmp_path, {"figures": {"m1": figure}},
+def test_maps_use_a_source_picture_or_leave_a_box_listing_the_places(tmp_path):
+    ref = {"file": "key", "page": 1, "box": FIGURE_BOX}
+    supplied = _figure("map", ["Delhi", "Chennai"], ref=ref)
+    missing = _figure("map", ["Delhi", "Chennai"])
+    results, opener = _resolve(tmp_path, {"figures": {"m1": supplied, "m2": missing}},
                                sources={"paper": None, "key": _source("key", "pdf", _pdf())})
-    assert results["m1"] == {"id": "m1", "source": "box", "path": "", "width_cm": 0.0, "cost_inr": 0.0,
+    assert results["m1"]["source"] == "file"
+    assert results["m2"] == {"id": "m2", "source": "box", "path": "", "width_cm": 0.0, "cost_inr": 0.0,
                              "problems": [figures.MAP_WORDS]}
     assert opener.made == 0
 

@@ -1,5 +1,13 @@
 # Note Studio — Handoff (newest first)
 
+## Solved answer notebooks in NoteCraft 2026.12.10.1 — 10 December 2026
+
+- Question numbers print centred in black. Per-question marks are omitted from the notebook and retained for the run checks. A blank ruled line separates answers and sub-parts. Hindi copies use numbers such as `1(i)`, start directly with the answer, and place the Devanagari headline on the rule.
+- Word uses native equations for fractions, limits and powers. The PDF export renders stacked maths on display lines. Supplied diagrams retain their framing, colours and labels. When an identified source diagram cannot be recovered, the run reports it and leaves a labelled box.
+- Built the matching macOS edition and installed it as `/Applications/NoteCraft.app`. The running app reported 2026.12.10.1, restored the saved Google sign-in and opened the answer-copy form. The installed runtime generated a Word file with an editable fraction and hidden marks.
+- The full NoteCraft suite passed with 771 passed and 21 skipped. Google Docs rendered and printed the synthetic English and Hindi notebooks, including the fractions, limit and framed diagram. Google Docs also imported the native Word equations. Microsoft Word was unavailable for a direct visual check.
+- The data check found no losses. The local database and saved Google Sheets token changed during the install and PDF checks. Original engine directories were absent for the drift comparison. The release has no engine copy changes relative to the GitHub branch.
+
 ## GitHub update on Windows (answer copies, sheet rows 3 at a time, new PW kit); installer without UPSC, named as QBG One's; 2026.12.9.3 built and installed — 9 December 2026 (22:45)
 
 **What the user asked (Windows PC):**

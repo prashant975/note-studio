@@ -4,17 +4,16 @@ and "qc" for the drawing check).
 For each FIGURE in COPY["figures"], in order, up to THREADS at a time:
 
     1 from the file   when its REF names an uploaded file (the question paper or the answer key):
-                      the PDF page box is cut out at 220 dpi with a 2% margin, or the Word file's
-                      picture is taken by its number. tidy_picture() puts it on white and trims the
-                      white border. A blank, tiny or unreadable picture falls through to step 2,
-                      with the reason noted in the figure's problems.
+                      the PDF page box is rendered at 220 dpi, or the Word file's picture is
+                      taken by its number. Its colours and contents are preserved. If it cannot
+                      be recovered, the copy leaves a labelled box and reports the problem.
     2 drawn by PW AI  when drawing is on: a short, fixed line-diagram style, the kind's rules, the
                       description and the exact labels. Each drawing is checked (kind "figure
                       check", the qc models): labels misspelled or missing, extra text, and for
                       ray and circuit diagrams whether the physics is right. Two tries, the second
                       told the first one's faults; the better usable drawing is kept.
-    3 a box           what neither gives: a labelled box the team draws in. A map is always a box
-                      that lists the places to mark: Indian maps are never drawn by an image model.
+   3 a box           what neither gives: a labelled box the team draws in. A map without a
+                      source picture is a box with the places to mark.
 
 Pictures are saved as <folder>/figures/<id>.png. <folder>/figures.json keeps each figure's
 identity (what it asks for, the file it comes from, PROMPT_VERSION) with its result, so Try again
@@ -44,7 +43,6 @@ from .model import FIGURE_KINDS
 PROMPT_VERSION = "answer-figures-v1"      # change it whenever a prompt below changes
 THREADS = 3
 DPI = 220
-MARGIN = 20                 # added round a PDF crop, in 0-1000 of the page (2%)
 BORDER = 12                 # white pixels kept round a trimmed picture
 MIN_SIDE = 60               # a picture smaller than this on a side is too small to print
 MIN_INK = 0.002             # less ink than this share of the trimmed picture: almost blank
@@ -98,9 +96,8 @@ PHYSICS = {
 
 # --------------------------------------------------------------------------- pictures from the files
 def crop_pdf(pdf: bytes, page: int, box: list, *, dpi: int = DPI) -> bytes | None:
-    """The box of a PDF page as a PNG: ``page`` from 1, ``box`` [x0, y0, x1, y1] in 0-1000 of the
-    page, widened by a 2% margin and kept inside the page. None when the page or box is not
-    there or the file cannot be read."""
+    """Render the referenced PDF region as PNG. Page numbers start at 1 and box
+    coordinates run from 0 to 1000 across the page."""
     try:
         x0, y0, x1, y1 = (float(v) for v in box)
         number = int(page)
@@ -108,8 +105,8 @@ def crop_pdf(pdf: bytes, page: int, box: list, *, dpi: int = DPI) -> bytes | Non
         return None
     x0, x1 = sorted((x0, x1))
     y0, y1 = sorted((y0, y1))
-    x0, y0 = max(0.0, x0 - MARGIN), max(0.0, y0 - MARGIN)
-    x1, y1 = min(1000.0, x1 + MARGIN), min(1000.0, y1 + MARGIN)
+    x0, y0 = max(0.0, x0), max(0.0, y0)
+    x1, y1 = min(1000.0, x1), min(1000.0, y1)
     if x1 - x0 < 1 or y1 - y0 < 1:
         return None
     try:
@@ -345,7 +342,9 @@ def _result(ident: str, source: str, kind: str, problems: list[str], picture: by
 
 
 def _from_file(ref: dict, sources: dict) -> tuple[bytes | None, str]:
-    """(clean picture, "") from the uploaded file the REF names, or (None, why in plain words)."""
+    """Read a source picture without changing the drawing, colour or framing."""
+    from PIL import Image
+
     role = str(ref.get("file") or "")
     label = FILES.get(role, "uploaded file")
     source = sources.get(role) if role in FILES else None
@@ -364,8 +363,20 @@ def _from_file(ref: dict, sources: dict) -> tuple[bytes | None, str]:
             return None, f"{where} could not be cut out."
     else:
         return None, f"Where the diagram is in the {label} is not clear."
-    picture, why = _tidy(data)
-    return (picture, "") if picture else (None, f"{where} {why}.")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()
+            if image.format == "PNG":
+                if kind == "pdf" and all(low == high == 255 for low, high in image.getextrema()):
+                    return None, f"{where} is blank."
+                return data, ""
+            # Keep the source pixel dimensions, colours and transparency in the picture cache.
+            out = io.BytesIO()
+            mode = "RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB"
+            image.convert(mode).save(out, format="PNG")
+            return out.getvalue(), ""
+    except (OSError, ValueError):
+        return None, f"{where} could not be read."
 
 
 def _check(figure: dict, picture: bytes, models: dict, paid: _Paid, used: dict) -> tuple[bool, list[str], bool]:
@@ -427,28 +438,27 @@ def _make(ident: str, figure: dict, sources: dict, draw: bool, models: dict,
     """(FIGURE_RESULT without its path, the picture or None, paid calls by kind) for one figure."""
     used = {"figure": 0, "figure check": 0}
     kind = _kind(figure)
-    if kind == "map":
-        return _result(ident, "box", kind, [MAP_WORDS]), None, used
-    problems: list[str] = []
     try:
         ref = figure.get("ref")
         if isinstance(ref, dict) and ref:
             picture, why = _from_file(ref, sources)
             if picture:
                 return _result(ident, "file", kind, [], picture), picture, used
-            problems.append(why)
+            return _result(ident, "box", kind, [why]), None, used
+        if kind == "map":
+            return _result(ident, "box", kind, [MAP_WORDS]), None, used
         if not draw:
-            return _result(ident, "box", kind, problems + [OFF_WORDS]), None, used
+            return _result(ident, "box", kind, [OFF_WORDS]), None, used
         picture, more = _draw(figure, models, paid, used)
         if picture:
-            return _result(ident, "ai", kind, problems + more, picture), picture, used
-        return _result(ident, "box", kind, problems + more), None, used
+            return _result(ident, "ai", kind, more, picture), picture, used
+        return _result(ident, "box", kind, more), None, used
     except Exception as exc:                # noqa: BLE001 - one figure never fails the run
         if exc is paid.stopped or _stops(exc):
             raise
         why = f"PW AI could not draw it: {exc}." if isinstance(exc, ai.AIError) else \
             f"It could not be made ({type(exc).__name__}), so the team draws it in the box."
-        return _result(ident, "box", kind, problems + [why]), None, used
+        return _result(ident, "box", kind, [why]), None, used
 
 
 # --------------------------------------------------------------------------- all figures
@@ -461,6 +471,8 @@ def identity(figure: dict, sources: dict) -> str:
             "labels": [str(label) for label in figure.get("labels") or []], "ref": ref,
             "source": str(getattr(source, "sha256", "") or "") if source is not None else "",
             "version": PROMPT_VERSION}
+    if ref:
+        blob["preserve_source"] = True       # rebuild figures cached with a cleaned-up source image
     return hashlib.sha256(json.dumps(blob, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 

@@ -354,7 +354,7 @@ def _shown(value) -> str:
     return model.marks_text(value).split(" ", 1)[0]
 
 
-def _qnumber(value) -> str:
+def question_number(value) -> str:
     """"Q.5" -> "5", "12 A" -> "12A", "(7)" -> "7", "प्रश्न ५" -> "5"."""
     text = _Q_PREFIX.sub("", _string(value).translate(_DEVANAGARI)).strip()
     if text.startswith("(") and text.endswith(")"):
@@ -367,7 +367,7 @@ def _qnumber(value) -> str:
 
 
 def _canonical(number: str) -> str:
-    return re.sub(r"[\W_]+", "", _qnumber(number).lower())
+    return re.sub(r"[\W_]+", "", question_number(number).lower())
 
 
 def _section_id(value) -> str:
@@ -517,7 +517,7 @@ def _marks_text(kind: str, marks, parts: list[dict], count: int) -> str:
 
 
 def _question(raw: dict, source) -> dict | None:
-    number = _qnumber(raw.get("number"))
+    number = question_number(raw.get("number"))
     if not number:
         return None
     kind = _kind(raw.get("kind"))
@@ -631,7 +631,7 @@ def normalise_key(raw: dict, paper: dict, *, file: str = "key", source=None) -> 
             item = {"answer": item}
         if not isinstance(item, dict):
             continue
-        cleaned = _qnumber(number)
+        cleaned = question_number(number)
         if not cleaned:
             continue
         number = lookup.get(_canonical(cleaned), cleaned)

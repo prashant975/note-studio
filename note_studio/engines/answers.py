@@ -186,18 +186,20 @@ def _figure_checks(settings: Settings, copy: dict, found: dict, problem: str) ->
         return f"{named(ident)}: {reasons}" if reasons else named(ident)
 
     boxes = [i for i, f in found.items() if f.get("source") == "box"]
-    maps = [i for i in boxes if (wanted.get(i) or {}).get("kind") == "map"]
-    missed = [i for i in boxes if i not in maps] if settings.diagrams == "draw" else []
+    missing_sources = {i for i in boxes if (wanted.get(i) or {}).get("ref")}
+    maps = [i for i in boxes if i not in missing_sources and (wanted.get(i) or {}).get("kind") == "map"]
+    missed = [i for i in boxes if i in missing_sources or (i not in maps and settings.diagrams == "draw")]
     detail = diagram_words(counts) + "."
     if missed:
-        detail += " Could not be drawn, so a labelled box is left for the team: " + "; ".join(why(i) for i in missed) + "."
+        detail += " A labelled box is left for the team for each of these diagrams. " + " ".join(
+            why(i).rstrip(".") + "." for i in missed)
     if problem:
         detail += f" {problem}"
     checks = [{"check": "Diagrams", "result": "attention" if missed else "ok", "detail": detail}]
     if maps:
         checks.append({"check": "Maps", "result": "advice",
                        "detail": "Maps are left as labelled boxes for the team to fill: " + "; ".join(named(i) for i in maps)})
-    chosen = [i for i in boxes if i not in maps and settings.diagrams != "draw"]
+    chosen = [i for i in boxes if i not in maps and i not in missed]
     if chosen:
         checks.append({"check": "Diagrams left as boxes, as chosen", "result": "advice",
                        "detail": "Not in your file, so a labelled box is left for the team: "
