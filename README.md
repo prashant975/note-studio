@@ -1,3 +1,9 @@
+# macOS and Windows setup
+
+Use [the cross-platform setup and handoff guide](docs/CROSS_PLATFORM.md) for fresh clones, startup, authentication, data locations, tests, packaging and moving development between computers. Use Python 3.13 and an independent environment per project. Existing Windows features and installers remain supported. Platform verification is recorded in [the compatibility report](docs/COMPATIBILITY_REPORT.md).
+
+The older installation history below describes its original Windows computer; saved sign-ins and external configuration are not included in a fresh clone.
+
 # NoteCraft (the Note Studio project)
 
 One desktop app for every kind of notes the team makes. It runs copies of the
@@ -23,7 +29,8 @@ four note apps, plus one engine of its own:
 
 ## Running it
 
-**Installed (the team).** Run `NoteCraft_Setup.exe`. It installs per user,
+**Installed (the team).** Run `NoteCraft.exe` (the installer, named as QBG One's
+`QBG One.exe`). It installs per user,
 with no admin rights, into `%LOCALAPPDATA%\Programs\NoteCraft`, and adds a
 desktop and Start-menu shortcut.
 - `NoteCraft.exe` shows "Starting NoteCraft…" and opens the browser when the
@@ -38,17 +45,21 @@ or run `python run_studio.py`.
 - The child engines run on each original app's own `.venv`, read in place. So
   keep the original folders here.
 
-**Two installer editions.** The normal build includes every engine and keeps
-the `NoteCraft_Setup_<version>.exe` name. Build the smaller edition with
-`python packaging\build_installer.py --without upsc --without pw_books`; it
-leaves out UPSC notes, Mains practice, DPP, PW Books, their libraries, ffmpeg
-and the question bank. Hand-drawn and B.Sc. typeset notes, Sheet automation
-and Notes check remain. Its files are
-`NoteCraft_Setup_NoUPSC_NoPWBooks_<version>.exe` and `.txt` in
-`dist/team/<version>-noupsc-nopwbooks/`; each edition only offers its own updates, even
-in the same release folder. Building it leaves the source/full release metadata
-and existing full installers unchanged. Omitting only `upsc` is also supported,
-with `NoteCraft_Setup_NoUPSC_<version>` names and a `-noupsc` folder.
+**The Windows installer never carries the UPSC part** (UPSC notes, Mains
+practice, DPP, their libraries, ffmpeg and the question bank), and no file
+name or installer page says so (the owner, 9 December 2026). Build it with
+`python packaging\build_installer.py --without pw_books --notes "fix one; fix two"`
+(UPSC is always left out; `--without pw_books` also leaves out PW Books).
+Hand-drawn and B.Sc. typeset notes, Sheet automation and Notes check remain.
+The files, named as QBG One's, are in `dist/team/<version>-noupsc-nopwbooks/`:
+`NoteCraft.exe` (the installer to hand out) and
+`NoteCraft_Setup_<version>.exe` with `NoteCraft_Setup_<version>.txt` (its
+notes), the two that go into the team release folder. Every Windows install
+looks there for `NoteCraft_Setup_<version>.exe`; installs from before 9 December
+2026 look for their old `NoteCraft_Setup_NoUPSC_NoPWBooks_<version>.exe` name,
+so they take this change by one install by hand. Building leaves the
+source/full release metadata unchanged. The Mac zip keeps its edition name
+(`NoteCraft_Mac_NoUPSC_<version>.zip`).
 Build, installation and upload are separate actions.
 If an original engine environment is unavailable, an explicit
 `--engine-libs ENGINE=FOLDER` can copy that engine's libraries from a preserved

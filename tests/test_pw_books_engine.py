@@ -167,7 +167,7 @@ def test_a_powerpoint_is_accepted_for_pw_books(client):
 def test_neet_jee_offers_pw_books_and_an_old_pack_is_brought_up_to_date():
     categories.seed()
     assert categories.get("neet_jee")["note_types"] == ["concise_handdrawn", "pw_books_handwritten"]
-    assert categories.get("foundation")["note_types"] == ["concise_handdrawn"]
+    assert categories.get("foundation")["note_types"] == ["concise_handdrawn", "answer_copy"]   # no PW Books
     path = Path(categories.get("neet_jee")["folder"]) / "category.json"
     meta = json.loads(path.read_text(encoding="utf-8"))
     meta["note_types"] = ["concise_handdrawn"]                                 # as Phase 2 seeded it

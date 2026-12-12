@@ -7,7 +7,7 @@
     <div class="hd">
       <span class="lane-ico">{{ ico.i('pen' if lane.id == 'notes' else 'sheet', 17) }}</span>
       <div class="grow"><h2>{{ lane.label }}</h2>
-        <p class="d">{{ 'New notes, one lecture at a time' if lane.id == 'notes' else 'Sheet runs, one at a time' }}</p></div>
+        <p class="d">{{ ('New notes, ' ~ ('one at a time' if at_once == 1 else 'up to ' ~ at_once ~ ' at the same time')) if lane.id == 'notes' else ('Sheet runs, one at a time' ~ ('' if at_once == 1 else ', each making up to ' ~ at_once ~ ' rows at the same time')) }}</p></div>
       {% if lane.waiting %}<span class="chip">{{ lane.waiting | length }} waiting</span>{% endif %}
     </div>
     {% for item in lane.running %}

@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 
 from . import categories, db, engine_host, job_queue, models, note_types, paths, requirements, signin
+from .engines import answers as answers_engine
+from .engines import audio as audio_engine
 from .engines import pw_books as pw_books_engine
 from .engines import shortnotes as shortnotes_engine
 from .engines import typeset as typeset_engine
@@ -70,7 +72,7 @@ def check(category: str, note_type: str, subject: str, language: str, options: d
     if not pack or pack.get("enabled") is not True:
         raise FormError("Choose a category.")
     entry = note_types.get(note_type)
-    if not entry or note_type not in (pack.get("note_types") or []):
+    if not entry or note_type not in categories.type_ids(pack):
         raise FormError("Choose a note type this category offers.")
     if not note_types.available(note_type):
         raise FormError(f"{entry['label']} is not in this installation.")
@@ -106,6 +108,9 @@ def submit(category: str, note_type: str, subject: str, language: str, options: 
     limit = int(found["type"].get("max_file_mb", 100)) * 1024 * 1024
     for name, data in files:
         suffix = Path(safe_name(name)).suffix.lower()
+        if suffix == ".zip":
+            raise FormError(f"{safe_name(name)} is a ZIP. Tick Make one note from all these PDFs to use a ZIP, "
+                            "or add the PDFs themselves.")
         if decks:
             if suffix not in SLIDE_KINDS or not data.lstrip()[:8].startswith(SLIDE_KINDS[suffix]):
                 raise FormError(f"{safe_name(name)} is not a PDF or PowerPoint file.")
@@ -133,6 +138,59 @@ def submit(category: str, note_type: str, subject: str, language: str, options: 
         title = re.sub(r"\.(pdf|pptx?|docx)$", "", name, flags=re.I)
         added.append(job_queue.submit("new_notes", title, payload, uploads=[(name, data)], key=key))
     return added
+
+
+MAX_JOINED = 20                        # PDFs joined into one note (as an audio note's chapter)
+
+
+def submit_combined(category: str, note_type: str, subject: str, language: str, options: dict,
+                    files: list[tuple[str, bytes]], name: str = "") -> tuple[int, bool, int]:
+    """One note from several PDFs (or a ZIP of them): joined in the order of their names (Lecture 2
+    before Lecture 10), a bookmark per PDF, and made as one PDF. The engine gets one ordinary PDF.
+    Returns (item id, newly added, PDFs joined); the same request pressed twice is added once."""
+    from . import audio_service
+    from .audio import chapter
+
+    found = check(category, note_type, subject, language, options)
+    if "pdf_upload" not in (found["type"].get("inputs") or []):
+        raise FormError("This note style does not make notes from PDFs.")
+    limit_mb = int(found["type"].get("max_file_mb", 100))
+    files = audio_service.unpack(files, limit_mb)
+    if not files:
+        raise FormError("Add the PDFs to join, or one ZIP of them.")
+    seen: dict[str, str] = {}
+    for each, data in files:
+        shown = safe_name(each)
+        if not data.lstrip()[:5].startswith(b"%PDF"):
+            raise FormError(f"{shown} is not a PDF. To make one note, add PDFs only (or a ZIP of them); "
+                            "untick Make one note to add PowerPoint or Word files one by one.")
+        if len(data) > limit_mb * 1024 * 1024:
+            raise FormError(f"{shown} is larger than {limit_mb} MB.")
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in seen:
+            raise FormError(f"{seen[digest]} and {shown} are the same file. Add each PDF once.")
+        seen[digest] = shown
+    if len(files) > MAX_JOINED:
+        raise FormError(f"Add at most {MAX_JOINED} PDFs to make one note.")
+    ordered = sorted(((safe_name(n), d) for n, d in files), key=lambda f: chapter.lecture_order(f[0]))
+    if len(ordered) == 1:                          # nothing to join: an ordinary note
+        added = submit(category, note_type, subject, language, options, ordered)
+        return added[0][0], added[0][1], 1
+    try:
+        joined, _parts = chapter.merge(ordered)
+    except chapter.ChapterError as problem:
+        raise FormError(str(problem).replace("The chapter has", "The joined PDFs have")) from None
+    if len(joined) > limit_mb * 1024 * 1024:
+        raise FormError(f"Joined, these PDFs are larger than {limit_mb} MB. Make one note from fewer PDFs.")
+    stem = re.sub(r"\.pdf$", "", ordered[0][0], flags=re.I)
+    title = re.sub(r"\s+", " ", str(name or "")).strip()[:120] or f"{stem} and {len(ordered) - 1} more"
+    file_name = safe_name(title + ".pdf")
+    payload = {"category": category, "note_type": note_type, "subject": subject, "language": language,
+               "options": options, "file": file_name, "joined_from": [n for n, _d in ordered]}
+    key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()
+                         + "".join(hashlib.sha256(d).hexdigest() for _n, d in ordered).encode()).hexdigest()
+    entry_id, created = job_queue.submit("new_notes", title, payload, uploads=[(file_name, joined)], key=key)
+    return entry_id, created, len(ordered)
 
 
 def submit_class(category: str, note_type: str, subject: str, language: str, options: dict,
@@ -213,20 +271,35 @@ def launch(entry: dict) -> tuple[str, str, int | None]:
         run_id = int(payload["run_id"])
     else:
         name = str(payload.get("file") or "")
-        source = next((p for p in job_queue.files(entry) if p.name == name), None) if name else None
-        if name and source is None:
+        # Audio notes queue a whole chapter: every lecture PDF, listed in options["files"]; an answer
+        # copy its question paper and answer key.
+        names = [str(n) for n in payload["options"].get("files") or []] or ([name] if name else [])
+        queued = {p.name: p for p in job_queue.files(entry)}
+        if any(n not in queued for n in names):
             return "failed", "The file of this request is missing.", None
+        source = queued.get(name) if name else None
         engine = (note_types.get(payload["note_type"]) or {}).get("engine", "notesbot")
         resolved = requirements.resolve(payload["category"], payload["note_type"], payload["subject"],
                                         payload["language"], extra=payload["options"].get("instructions", ""))
+        linked = bool(payload["options"].get("source_id")) and not name      # a Google Doc link (typeset_gdoc)
+        kind = "gdoc" if linked else "audio" if engine == audio_engine.ENGINE else \
+            "answers" if engine == answers_engine.ENGINE else "upload"
         run_id = db.create_run(engine, title=entry["title"], note_type=payload["note_type"],
                                category=payload["category"], subject=payload["subject"], language=payload["language"],
-                               source="upload", options={**payload["options"], "file": name,
-                                                         "requirements": resolved.to_dict(), "queue_id": entry["id"]})
+                               source=kind, options={**payload["options"], "file": name,
+                                                     "requirements": resolved.to_dict(), "queue_id": entry["id"]})
         folder = run_dir(run_id)
         (folder / "input").mkdir(parents=True, exist_ok=True)
-        if source is not None:
-            shutil.copy2(source, folder / "input" / source.name)
+        for each in names:
+            shutil.copy2(queued[each], folder / "input" / each)
+        if engine == audio_engine.ENGINE:
+            from . import audio_service
+
+            audio_service.reuse(payload, folder, run_id)
+        if engine == answers_engine.ENGINE:
+            from . import answer_service
+
+            answer_service.reuse(payload, folder, run_id)
         if engine == typeset_engine.ENGINE and payload.get("again_from") and source is not None:
             # A failed rendering/transcription retry keeps checked pages and paid
             # proposals, but only for the identical PDF and transcription prompt.
@@ -254,6 +327,10 @@ def launch(entry: dict) -> tuple[str, str, int | None]:
                 if saved_review.is_file() and json.loads(saved_review.read_text("utf-8")).get("identity", {}).get("source_sha256") == hashlib.sha256(source.read_bytes()).hexdigest():
                     shutil.copy2(saved_review, folder / "final_quality_review.json")
         db.execute("UPDATE runs SET run_dir=?, queue_id=? WHERE id=?", (str(folder), entry["id"], run_id))
+        joined = [str(n) for n in payload.get("joined_from") or []]
+        if joined:                                      # one note from several PDFs (submit_combined)
+            event(run_id, "step", f"One note from {len(joined)} PDFs, joined in this order: "
+                  + "; ".join(f"{n}. {each}" for n, each in enumerate(joined, start=1))[:900], 1)
         event(run_id, "step", "Its turn in the Smart Queue came", 1)
     db.execute("UPDATE runs SET state='running', started_at=?, pct=2 WHERE id=?", (time.time(), run_id))
     try:
@@ -275,6 +352,21 @@ def execute(run: dict) -> None:
     """Make one run's notes with its engine."""
     if run["engine"] in CHILD_ENGINES:
         execute_child(run)
+        return
+    if run["note_type"] == "typeset_gdoc":
+        from . import gdoc_service
+
+        gdoc_service.execute(run)
+        return
+    if run["engine"] == audio_engine.ENGINE:
+        from . import audio_service
+
+        audio_service.execute(run)
+        return
+    if run["engine"] == answers_engine.ENGINE:
+        from . import answer_service
+
+        answer_service.execute(run)
         return
     if run["engine"] == typeset_engine.ENGINE:
         execute_typeset(run)
@@ -417,10 +509,27 @@ def stop(run_id: int) -> bool:
 def retry(run_id: int) -> int | None:
     """The same lecture with the same choices, added to the Smart Queue again."""
     rows = db.query("SELECT * FROM runs WHERE id=?", (run_id,))
-    if not rows or rows[0]["state"] in ("waiting", "running") or rows[0]["source"] != "upload":
+    if rows and rows[0]["engine"] == audio_engine.ENGINE:
+        from . import audio_service
+
+        return audio_service.retry(run_id)
+    if rows and rows[0]["engine"] == answers_engine.ENGINE:
+        from . import answer_service
+
+        return answer_service.retry(run_id)
+    if not rows or rows[0]["state"] in ("waiting", "running") or rows[0]["source"] not in ("upload", "gdoc"):
         return None
     run = rows[0]
     options = json.loads(run["options_json"] or "{}")
+    if run["source"] == "gdoc":
+        # A Google Doc link: the same link and choices, made again (a new Doc).
+        if not options.get("source_id"):
+            return None
+        kept = {k: v for k, v in options.items() if k not in ("file", "requirements", "queue_id", "sign_in_problem")}
+        payload = {"category": run["category"], "note_type": run["note_type"], "subject": run["subject"],
+                   "language": run["language"], "options": kept, "file": "", "again_from": run_id}
+        entry_id, _ = job_queue.submit("new_notes", run["title"], payload, key=f"again-{run_id}")
+        return entry_id
     name = str(options.get("file") or "")
     source = Path(run["run_dir"]) / "input" / name if name else None
     if (source is not None and not source.is_file()) or (source is None and run["engine"] != upsc_engine.ENGINE):

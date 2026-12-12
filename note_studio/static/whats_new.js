@@ -3,6 +3,7 @@
  * ends it; "What's new" in the account menu opens it again any time. */
 (function () {
   "use strict";
+  if (document.querySelector('[data-auth-start]')) return; // Show sign-in before the release tour.
   var dialog = null, tour = null, index = 0;
 
   function el(tag, cls, words) {

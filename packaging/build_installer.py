@@ -3,12 +3,16 @@
     python packaging\\build_installer.py
     python packaging\\build_installer.py --publish <Drive folder link or id> --notes "what changed; and this"
 
-Output, in dist\\team\\<version>\\:
-    NoteCraft_Setup.exe                the installer
+Output, in dist\\team\\<version>[-edition]\\ (named as QBG One's "QBG One.exe" and
+QBG_Studio_Setup_<version>.exe / .txt):
+    NoteCraft.exe                      the installer
     NoteCraft_Setup_<version>.exe      the same file under the name every NoteCraft looks for in the
                                        release folder (updater.py)
     NoteCraft_Setup_<version>.txt      its notes, one fix per line: the update pop-up shows them
     SHA256.txt, QUICK_START.txt
+
+The UPSC part (UPSC notes, Mains practice, DPP) is never put in the installer, and no file name
+says so (the owner, 9 December 2026). --without pw_books leaves out PW Books as well.
 
 As QBG One's build (QBG_Studio_Vibecraft/backend/studio/build_team_installer.py, read in place):
 - the version is the date and the build of that day (build_version.py), baked into release.json
@@ -217,6 +221,8 @@ def third_party_imports(files, local):
     google): a namespace is shared by many packages."""
     names = set()
     for path in files:
+        if Path(path).name == 'macos_credentials.py' and os.name == 'nt':
+            continue
         tree = ast.parse(Path(path).read_text(encoding='utf-8-sig'), str(path))
         guarded = set()
         for node in ast.walk(tree):
@@ -425,7 +431,9 @@ def copy_distribution(dist, target):
 def copy_engine_libraries(engine, target, source=None):
     """The original app's own environment, exactly as it runs the original."""
     original = paths.original(engine)
-    site = Path(source) if source else (original / '.venv' / 'Lib' / 'site-packages' if original else None)
+    local = paths.ENGINES_DIR / engine / '.venv' / 'Lib' / 'site-packages'
+    site = (Path(source) if source else local if local.is_dir()
+            else original / '.venv' / 'Lib' / 'site-packages' if original else None)
     if not site or not site.is_dir():
         raise SystemExit(f'{engine}: the original app\'s environment is missing ({site}). The build copies '
                          'each engine\'s libraries from its original\'s .venv.')
@@ -482,24 +490,37 @@ def verify_runtime_imports(package, work, engines=ENGINES):
 
 
 # ------------------------------------------------------------------- checks
+def _registration_json(path):
+    """The registration file's JSON. One added in Settings (~/.note_studio/google-client.json)
+    is kept protected for this Windows account; the engine's own helper reads it."""
+    info = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    if isinstance(info, dict) and 'enc' in info:
+        from note_studio import engine_catalog
+        engine_catalog.put_shortnotes_on_path()
+        from sheets_bridge.google_auth import client_config
+        info = client_config(Path(path))
+    return info
+
+
 def registration_only(path):
     """The one shared value the package may carry: the app's Google sign-in registration
-    (an installed-app OAuth client, as the old Short Notes exe and QBG One carry theirs).
+    (an OAuth client - since 20 November 2026 QBG One's own Web client, as QBG One carries it).
     Anything else in that file, such as someone's tokens, is refused."""
     allowed = {'client_id', 'project_id', 'auth_uri', 'token_uri', 'auth_provider_x509_cert_url',
                'client_secret', 'redirect_uris'}
     try:
-        info = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-        if not isinstance(info, dict) or set(info) != {'installed'}:
-            raise ValueError('it is not an installed-app registration')
-        client = info['installed']
+        info = _registration_json(path)
+        if not isinstance(info, dict) or len(info) != 1 or next(iter(info)) not in ('installed', 'web'):
+            raise ValueError('it is not an installed-app or Web registration')
+        kind = next(iter(info))
+        client = info[kind]
         if not isinstance(client, dict) or set(client) - allowed:
             raise ValueError('unexpected fields: ' + ', '.join(sorted(set(client) - allowed)))
         if not str(client.get('client_id') or '').endswith('.apps.googleusercontent.com') or not client.get('client_secret'):
             raise ValueError('incomplete registration')
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ValueError('The packaged sign-in registration is not valid: ' + str(exc))
-    return {'installed': {k: v for k, v in client.items() if k in allowed}}
+    return {kind: {k: v for k, v in client.items() if k in allowed}}
 
 
 def write_registration(app, source):
@@ -507,7 +528,7 @@ def write_registration(app, source):
     target = app / REGISTRATION
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
-    return info['installed']
+    return next(iter(info.values()))
 
 
 def verify_clean(package, registration=True, team_key=False):
@@ -677,7 +698,7 @@ def mock_runs(package, work, env):
     run([sys.executable, '-c', 'import sys; from pathlib import Path; from scripts.make_sequence_smoke_fixtures '
          'import build_fixtures; build_fixtures(Path(sys.argv[1]))', lecture],
         cwd=str(ROOT / 'engines' / 'shortnotes'), env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, timeout=120)
-    sample = ROOT / 'engines' / 'notes_qc' / 'testdata' / 'probity_governance_english.pdf'
+    sample = lecture / 'text-order.pdf'
     proc = subprocess.run([str(package / '_internal' / 'python' / 'python.exe'), str(PACKAGING / 'smoke_engines.py'),
                            str(package / '_internal' / 'app'), str(work / 'mock runs'), str(lecture / 'text-order.pdf'),
                            str(sample)], cwd=str(work), env=env, capture_output=True, text=True, encoding='utf-8',
@@ -710,23 +731,30 @@ def find_compiler(given=None):
     raise SystemExit('Inno Setup (ISCC.exe) was not found. Install Inno Setup 6, or pass --iscc <path to ISCC.exe>.')
 
 
-def quick_start(release, registration, team_key=False):
-    setup = setup_name(release.get('edition', 'full'))
+def quick_start(release, registration, team_key=False, notes=''):
+    """QUICK_START.txt, the page Setup shows first, laid out as QBG One's: the version, what is
+    new, then how to start. It names only what is in the installation, never what is left out
+    (the owner, 9 December 2026)."""
+    from note_studio import updater
     included = release.get('engines', ENGINES)
     engines = 'Hand-drawn and B.Sc. typeset notes, Sheet automation and Notes check are included.'
-    engines += ('\nPW Books is included.' if 'pw_books' in included else '\nPW Books is not in this installation.')
-    engines += ('\nUPSC notes, Mains practice and DPP are included.' if 'upsc' in included else
-                '\nUPSC notes, Mains practice and DPP are not in this installation.')
+    if 'pw_books' in included:
+        engines += '\n   PW Books is included.'
+    if 'upsc' in included:
+        engines += '\n   UPSC notes, Mains practice and DPP are included.'
     finished = ('Practice and Check notes start from a finished run.' if 'upsc' in included else
                 'Check notes starts from a finished run, or from a notes file.')
+    new = updater.note_lines(notes, limit=20)
+    whats_new = "WHAT'S NEW\n" + ''.join(f'- {line}\n' for line in new) + '\n' if new else ''
     carries = ("It includes the app's Google sign-in registration (no one's sign-in or\n"
                "token)" + (" and the team's service-account key for updates" if team_key else "") +
                ", so share this installer only with your team." if registration else
-               "It has no Google sign-in registration: keep the shortnotes-core folder on\n"
-               "this computer, or ask for a build that has one.")
-    return f'''{APP.upper()} {release['version']} - TEAM SETUP
+               "It has no Google sign-in registration: add the file your administrator\n"
+               "gives you in Settings -> Sign-in, or ask for a build that has one.")
+    return f'''{APP.upper()} {release['version']} - TEAM UPDATE
 
-1. Run {setup}.exe on Windows 10/11 (64 bit). Python is included.
+{whats_new}GET STARTED
+1. Run {APP}.exe on Windows 10/11 (64 bit). Python is included.
    {engines}
 2. Open {APP} from the desktop or the Start menu. Your browser opens it.
 3. In Settings, choose how {APP} keeps its sheet list, then press
@@ -830,23 +858,31 @@ def main():
                              f'{APP} looks there, and the installer is uploaded into it.')
     parser.add_argument('--notes', default='', help='What changed, one fix per "; " - shown in the update pop-up.')
     parser.add_argument('--without', choices=('upsc', 'pw_books'), action='append', default=[],
-                        help='Leave out this engine; repeat for both. Each engine selection has its own update names.')
+                        help='Leave out this engine. UPSC is always left out (the owner, 9 December 2026); '
+                             '--without pw_books leaves out PW Books too. The file names never say which.')
     parser.add_argument('--engine-libs', metavar='ENGINE=FOLDER', action='append', default=[],
                         help="Copy an engine's libraries from a preserved package instead of its original .venv.")
     parser.add_argument('--no-signin', action='store_true',
                         help="Leave out the app's Google sign-in registration.")
+    parser.add_argument('--registration', type=Path, default=None,
+                        help="The Google sign-in registration to carry (default: the one added on this computer "
+                             "in Settings -> Sign-in, ~/.note_studio/google-client.json).")
     parser.add_argument('--team-key', type=Path, default=None,
                         help='The team\'s service-account key to build in (default: the one added in this '
                              f'computer\'s {APP} Settings -> Updates), so every install reads the release folder.')
     parser.add_argument('--no-team-key', action='store_true', help='Build without the team key.')
     parser.add_argument('--iscc', default='', help='Path to Inno Setup 6 ISCC.exe.')
-    parser.add_argument('--keep', type=int, default=3, help='How many builds to keep (default 3).')
+    parser.add_argument('--keep', type=int, default=1,
+                        help='How many builds to keep (default 1: no earlier version is kept, the user\'s rule of '
+                             '27 Nov 2026; each published installer is in the team folder).')
     parser.add_argument('--keep-package', action='store_true', help='Keep the staged package folder.')
     parser.add_argument('--resume-work', type=Path,
                         help='Reuse staged runtime/libraries after a failed build; re-copy code and rerun every check.')
     parser.add_argument('--compression', choices=('lzma2/fast', 'zip'), default='lzma2/fast',
                         help='Installer compression. zip builds faster with the same bundled runtimes.')
     args = parser.parse_args()
+    # The owner, 9 December 2026: "never add upsc notes part in the installer".
+    args.without = [e for e in ('upsc', 'pw_books') if e == 'upsc' or e in args.without]
     if sys.version_info[:2] != (3, 13):
         raise SystemExit('Build with Python 3.13: the engines\' environments are 3.13.')
     compiler = find_compiler(args.iscc)
@@ -867,10 +903,13 @@ def main():
                 release['releases'] = previous['releases']
         except ValueError:
             pass
-    registration = None if args.no_signin else paths.shortnotes_original() / 'client_secret.json'
+    # NoteCraft's own registration (QBG One's Google client since 20 November 2026), never
+    # the old Short Notes app's: an installer overlays deployment/client_secret.json, so this
+    # also replaces the old registration in an existing installation.
+    registration = None if args.no_signin else (args.registration or paths.signin_registration())
     if registration is not None and not registration.is_file():
-        raise SystemExit(f'The Google sign-in registration was not found ({registration}). Pass --no-signin to '
-                         'build without one.')
+        raise SystemExit(f'The Google sign-in registration was not found ({registration}). Add it in Settings -> '
+                         'Sign-in, pass --registration FILE, or pass --no-signin to build without one.')
     from note_studio import updater
     key_source = None if args.no_team_key else (args.team_key or updater.team_key())
     team_email = ''
@@ -944,6 +983,9 @@ def main():
         if not args.resume_work:
             copy_engine_libraries(engine, libs / engine, library_sources.get(engine))
         origin = library_sources.get(engine) or paths.original(engine)
+        local_site = paths.ENGINES_DIR / engine / '.venv' / 'Lib' / 'site-packages'
+        if engine not in library_sources and local_site.is_dir():
+            origin = local_site
         say(f'  {engine}: {"reused staged libraries" if args.resume_work else "copied from " + str(origin)}')
         filled[engine] = fill_declared_requirements(engine, libs / engine)
     verify_runtime_imports(package, work, engines)
@@ -956,8 +998,8 @@ def main():
     if key_source is not None:
         (app / TEAM_KEY).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(key_source, app / TEAM_KEY)
-    (package / 'QUICK_START.txt').write_text(quick_start(release, registration is not None, bool(team_email)),
-                                             encoding='utf-8')
+    (package / 'QUICK_START.txt').write_text(quick_start(release, registration is not None, bool(team_email),
+                                                         args.notes), encoding='utf-8')
     verify_clean(package, registration is not None, bool(team_email))
 
     framework = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Microsoft.NET' / 'Framework64' / 'v4.0.30319'
@@ -971,7 +1013,7 @@ def main():
     verify_clean(package, registration is not None, bool(team_email))
 
     script = (PACKAGING / 'notecraft_setup.iss').read_text(encoding='utf-8')
-    script = script.replace('OutputBaseFilename={#AppName}_Setup', 'OutputBaseFilename=' + setup)
+    script = script.replace('OutputBaseFilename={#AppName}', 'OutputBaseFilename=' + APP)
     script = script.replace('Compression=lzma2/fast', 'Compression=' + args.compression)
     verify_upgrade_rules(script)
     iss = work / 'notecraft_setup.iss'
@@ -981,7 +1023,7 @@ def main():
     say(f'Making the installer with {compiler} (a few minutes).')
     run([compiler, '/Q', f'/DPackageDir={package}', f'/DOutputDir={destination}', f'/DAppVersion={release["version"]}',
          f'/DAppName={APP}', iss])
-    installer = destination / f'{setup}.exe'
+    installer = destination / f'{APP}.exe'
     assert installer.read_bytes()[:2] == b'MZ' and installer.stat().st_size > 10_000_000
     shutil.copy2(package / 'QUICK_START.txt', destination / 'QUICK_START.txt')
     digest = hashlib.sha256()

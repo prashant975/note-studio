@@ -2830,22 +2830,60 @@ def test_an_explicit_signature_flag_beats_env_and_profile_signatures():
 
 
 def test_each_google_identity_gets_its_own_proxy_pass(monkeypatch):
+    import threading
     import types
 
     import pw_access
 
-    pw_access.reset_session()
+    from sheets_bridge.auth_session import AutomationAuth
+
+    # pw-app-kit 2026-11-18 has no reset_session(): its passes live in _sessions,
+    # one per Google token, which sign-out clears.
+    with pw_access._sessions_lock:
+        pw_access._sessions.clear()
 
     def fake_post(url, headers=None, json=None, timeout=None):
         google = headers["Authorization"].split(" ", 1)[1]
         return types.SimpleNamespace(status_code=200, json=lambda: {"session_token": f"pass-for-{google}", "expires_at_ms": 4102444800000})
 
-    monkeypatch.setattr(pw_access.requests, "post", fake_post)
+    monkeypatch.setattr(pw_access, "_http_post", fake_post)  # the 2026-12-04 kit posts only through _http_post
     assert pw_access._auth_token("google-A") == "pass-for-google-A"
     assert pw_access._auth_token("google-B") == "pass-for-google-B"   # not A's pass
     assert pw_access._auth_token("google-A") == "pass-for-google-A"   # still cached
-    pw_access.reset_session()
+    assert len(pw_access._sessions) == 2
+    signed_in = AutomationAuth.__new__(AutomationAuth)                  # only what sign_out touches
+    signed_in._lock = threading.Lock()
+    AutomationAuth.sign_out(signed_in)
     assert pw_access._sessions == {}
+
+
+def test_the_gpt_timeout_wrapper_passes_the_kits_other_arguments_on(monkeypatch):
+    # pw_openai wraps the kit's _post once (20 Nov 2026) so a caller's GPT limit
+    # replaces the kit's fixed AI timeout. The 2026-12-04 kit also calls
+    # _post(..., retry_network=...) for Mathpix and big uploads: after the wrap,
+    # those calls must still reach the kit unchanged, not raise TypeError.
+    import types
+
+    import pw_access
+
+    from sheets_bridge import pw_openai as G
+
+    seen = []
+
+    def fake_post(path, google_token, payload, timeout, retry_network=False):
+        seen.append((path, timeout, retry_network))
+        return types.SimpleNamespace(status_code=200, text="{}", json=lambda: {"choices": [], "result": {}})
+
+    monkeypatch.delenv("PW_PROXY_GPT_PATH", raising=False)
+    monkeypatch.setattr(pw_access, "_upload_large_json", lambda *a, **k: "")
+    monkeypatch.setattr(pw_access, "_post", fake_post)
+    G.gpt_generate(lambda: "tok", model="gpt-5.6-luna-ard-content", request={"messages": []}, timeout=45)
+    assert getattr(pw_access._post, "honours_call_timeout", False)
+    pw_access.mathpix_ocr("tok", request={"src": "https://example.invalid/p.png"})
+    pw_access._post("/api/gemini/upload-url", "tok", {"app": "x"}, pw_access._TIMEOUT, retry_network=True)
+    assert seen == [("/api/gpt/generate", 45, False),
+                    ("/api/mathpix/ocr", pw_access._AI_TIMEOUT, pw_access.MATHPIX_NETWORK_RETRY),
+                    ("/api/gemini/upload-url", pw_access._TIMEOUT, True)]
 
 
 def test_bad_profile_caps_and_pending_cache_sweep(tmp_path, monkeypatch):
@@ -3422,7 +3460,7 @@ def _flow_stub(monkeypatch, email, *, captured=None):
 
     class _Loader:
         @staticmethod
-        def from_client_secrets_file(path, scopes):
+        def from_client_config(config, scopes):
             return _Flow()
 
     import google_auth_oauthlib.flow as flow_module
@@ -3432,11 +3470,13 @@ def _flow_stub(monkeypatch, email, *, captured=None):
 
 def test_the_account_chooser_is_asked_for_the_allowed_domain(tmp_path, monkeypatch):
     import sheets_bridge.google_auth as ga
+    registration = tmp_path / "client.json"
+    registration.write_text('{"installed": {}}')
 
     seen: dict = {}
     _flow_stub(monkeypatch, "someone@pw.live", captured=seen)
     monkeypatch.setattr(ga, "_save", lambda creds, path: None)
-    ga.interactive_sign_in(pathlib.Path(__file__), base=tmp_path)
+    ga.interactive_sign_in(registration, base=tmp_path)
     assert seen["hd"] == "pw.live" and seen["prompt"] == "consent"
 
 
@@ -3445,6 +3485,8 @@ def test_a_rejected_sign_in_leaves_no_token_on_the_machine(tmp_path, monkeypatch
     a stranger who completes Google consent would otherwise leave a usable
     credential in ~/.shortnotes_bridge/tokens."""
     import sheets_bridge.google_auth as ga
+    registration = tmp_path / "client.json"
+    registration.write_text('{"installed": {}}')
 
     _flow_stub(monkeypatch, "outsider@gmail.com")
     saved: list = []
@@ -3454,14 +3496,14 @@ def test_a_rejected_sign_in_leaves_no_token_on_the_machine(tmp_path, monkeypatch
         raise BridgeError("not_pw_account", f"{email} is not an @pw.live account")
 
     with pytest.raises(BridgeError) as excinfo:
-        ga.interactive_sign_in(pathlib.Path(__file__), base=tmp_path, verify=verify)
+        ga.interactive_sign_in(registration, base=tmp_path, verify=verify)
     assert excinfo.value.code == "not_pw_account"
     assert saved == []                                   # nothing persisted
     assert list((tmp_path / "tokens").glob("*.json")) == []
 
     # an allowed account is saved exactly once
     _flow_stub(monkeypatch, "ok@pw.live")
-    ga.interactive_sign_in(pathlib.Path(__file__), base=tmp_path, verify=lambda creds, email: None)
+    ga.interactive_sign_in(registration, base=tmp_path, verify=lambda creds, email: None)
     assert len(saved) == 1
 
 

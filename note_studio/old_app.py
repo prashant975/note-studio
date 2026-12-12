@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+from pathlib import Path
 from functools import lru_cache
 
 from . import db, engine_catalog, paths
@@ -70,10 +71,14 @@ def environment(decision: str | None = None) -> dict:
     env = {}
     env["SHEETS_BRIDGE_PROFILES"] = str(folder / "sheets.json")
     env["SHEETS_BRIDGE_TOKEN"] = str(folder / "token.json")
-    # The Google sign-in registration (never anyone's sign-in): the original app's
-    # file on this computer, else the one an installed NoteCraft carries, as QBG
-    # One and the old Short Notes exe carry theirs (packaging/build_installer.py).
-    for client in (paths.shortnotes_original() / "client_secret.json", paths.signin_registration()):
+    # The Google sign-in registration (never anyone's sign-in): the one added on this
+    # computer (Settings -> Sign-in), else the one an installed NoteCraft carries,
+    # as QBG One carries its own (packaging/build_installer.py). Since 20 November
+    # 2026 it is QBG One's Google client; the old Short Notes app's registration
+    # (its folder's client_secret.json, an unverified app) is never used.
+    explicit = os.environ.get("NOTE_STUDIO_GOOGLE_CLIENT", "").strip()
+    configured = Path(explicit).expanduser() if explicit else paths.home() / "google-client.json"
+    for client in (configured, paths.signin_registration()):
         if client.is_file():
             env["SHEETS_BRIDGE_CLIENT_SECRET"] = str(client)
             break

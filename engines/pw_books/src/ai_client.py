@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import contextvars
+import inspect
 import json
 import logging
 import os
@@ -18,6 +20,53 @@ from .config import DEFAULT_IMAGE_MODEL
 from .utils import image_mime_type
 
 logger = logging.getLogger("concise_notes.gemini")
+
+
+# pw-app-kit 2026-11-18's helpers take no timeout: every AI call is sent with the
+# kit's fixed _AI_TIMEOUT. This app's own limits (GEMINI_REQUEST_TIMEOUT_SECONDS,
+# 120 s by default, and the 20 s model probe) still reach HTTP: the kit's single
+# request step, _post, is wrapped once and swaps the AI-call timeout for the limit
+# of the call in progress, read from this context variable. The kit's short steps
+# (_TIMEOUT) keep theirs, and the kit file itself stays exactly as shipped.
+_CALL_TIMEOUT: contextvars.ContextVar = contextvars.ContextVar("pw_books_call_timeout", default=None)
+
+
+def _parameters(call) -> tuple:
+    try:
+        return tuple(inspect.signature(call).parameters)
+    except (TypeError, ValueError):
+        return ()
+
+
+def _honour_call_timeout() -> None:
+    post = getattr(pw_access, "_post", None)
+    if not callable(post) or getattr(post, "honours_call_timeout", False):
+        return
+
+    # The 2026-12-04 kit also passes retry_network= to _post (big uploads,
+    # Mathpix): any other argument goes through to the kit unchanged.
+    def timed_post(path, google_token, payload, timeout, *args, **kwargs):
+        limit = _CALL_TIMEOUT.get()
+        if limit is not None and timeout == getattr(pw_access, "_AI_TIMEOUT", None):
+            timeout = limit
+        return post(path, google_token, payload, timeout, *args, **kwargs)
+
+    timed_post.honours_call_timeout = True
+    pw_access._post = timed_post
+
+
+def kit_call(call, *args, timeout: float | None = None, **kwargs):
+    """Call a pw_access helper with this app's timeout, whichever kit is bundled."""
+    if timeout is None:
+        return call(*args, **kwargs)
+    if "timeout" in _parameters(call):
+        return call(*args, timeout=timeout, **kwargs)
+    _honour_call_timeout()
+    token = _CALL_TIMEOUT.set(timeout)
+    try:
+        return call(*args, **kwargs)
+    finally:
+        _CALL_TIMEOUT.reset(token)
 
 
 class GeminiError(RuntimeError):
@@ -609,7 +658,8 @@ class GeminiClient:
                     attempt, max_attempts, current,
                 )
                 with _REQUEST_GATE:
-                    resp = pw_access.gemini_generate(
+                    resp = kit_call(
+                        pw_access.gemini_generate,
                         self.google_token,
                         model=current,
                         request=body,
