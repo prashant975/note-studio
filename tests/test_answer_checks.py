@@ -250,6 +250,45 @@ def test_batches_run_in_the_runs_context(tmp_path):
     assert all(name.startswith("answers") for _, name in seen)
 
 
+def test_a_cut_off_batch_is_asked_again_in_halves(tmp_path):
+    """The user, 12 Dec 2026: maths copies "did not finish". A batch whose answer comes back cut off
+    or unreadable is asked again in halves, down to one question, instead of stopping the copy."""
+    asked = []
+
+    def reply(kind, numbers, count):
+        asked.append(list(numbers))
+        if kind == "answers B" and len(numbers) > 1:
+            raise ai.AIError("PW AI's answer was cut off")
+        return _replying()(kind, numbers, count)
+    copy = _write(tmp_path, FakeSession(reply))
+    assert [q["number"] for q in model.copy_questions(copy)] == ["1", "2", "3", "4"]
+    assert ["3", "4"] in asked and ["3"] in asked and ["4"] in asked
+    saved = json.loads((tmp_path / "answers-02.json").read_text(encoding="utf-8"))
+    assert [q["number"] for q in saved["questions"]] == ["3", "4"]
+
+
+def test_one_question_that_is_still_cut_off_stops_with_the_reason(tmp_path):
+    def reply(kind, numbers, count):
+        if kind == "answers B":
+            raise ai.AIError("PW AI's answer was cut off")
+        return _replying()(kind, numbers, count)
+    with pytest.raises(ai.AIError, match="cut off"):
+        _write(tmp_path, FakeSession(reply))
+
+
+def test_latex_with_one_backslash_in_the_json_answer_is_read():
+    """Gemini sometimes writes "\\frac" for "\\\\frac" inside its JSON: "\\left" made the whole answer
+    unreadable, and "\\frac", "\\times", "\\right" became a form feed, a tab and a return."""
+    one = r'{"t": "\frac{1}{2} \left( x \right) \times \theta \beta \neq \to \sqrt{3}"}'
+    assert ai.loads(one)["t"] == r"\frac{1}{2} \left( x \right) \times \theta \beta \neq \to \sqrt{3}"
+    two = r'{"t": "\\frac{1}{2} \\left( x \\right)"}'
+    assert ai.loads(two)["t"] == r"\frac{1}{2} \left( x \right)"
+    real = '```json\n{"t": "one\\nThe next\\tcell \\u00b0 \\"q\\" a\\\\b \\ne) \\ni)"}\n```'
+    assert ai.loads(real)["t"] == 'one\nThe next\tcell ° "q" a\\b \ne) \ni)'
+    with pytest.raises(ValueError):
+        ai.loads("not json")
+
+
 def test_a_spent_budget_stops_the_answers(tmp_path):
     def reply(kind, numbers, count):
         raise ai.AIError(ai.BUDGET_WORDS, "budget")

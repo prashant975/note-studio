@@ -20,6 +20,37 @@ from typing import Callable
 
 _STATUS = re.compile(r"proxy error (\d{3})")
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
+# LaTeX inside a JSON answer written with one backslash where JSON needs two: "\left" is not a JSON
+# escape, so the whole answer was unreadable, and "\frac", "\times", "\right", "\beta" read as a form
+# feed, a tab, a return or a backspace followed by "rac", "imes" …, silently breaking the maths.
+_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|[bfnrt][A-Za-z]*|.)", re.S)
+_TAB_COMMANDS = {"times", "theta", "tan", "tanh", "text", "textbf", "textit", "textrm", "textsf", "textstyle",
+                 "textnormal", "textup", "textcircled", "tau", "to", "top", "therefore", "tfrac", "tilde",
+                 "triangle", "triangleq", "triangleleft", "triangleright", "tag", "thinspace", "tbinom"}
+_NEWLINE_COMMANDS = {"neq", "nabla", "neg", "nu", "notin", "nleq", "ngeq", "nmid", "nexists", "nparallel",
+                     "nsubseteq", "nsim", "ncong", "nolimits", "nearrow", "nwarrow"}
+
+
+def latex_escapes(text: str) -> str:
+    """JSON text with each backslash that starts a LaTeX command doubled, as JSON needs; every
+    real JSON escape (\\\\, \\", \\n before a word, \\u00b0 …) is kept."""
+    def fix(match: re.Match) -> str:
+        found = match.group(1)
+        head = found[0]
+        if head in "\"\\/" or (head == "u" and len(found) == 5):
+            return match.group(0)
+        if head in "bfnrt":
+            word = found if len(found) > 1 else ""
+            latex = (head in "bfr" and word) or word in _TAB_COMMANDS or word in _NEWLINE_COMMANDS
+            return "\\\\" + found if latex else match.group(0)
+        return "\\\\" + found                    # not a JSON escape at all: a LaTeX command or symbol
+    return _ESCAPE.sub(fix, text)
+
+
+def loads(text: str):
+    """A model's JSON answer (``` fences allowed), LaTeX backslashes repaired; ValueError when it is
+    not JSON."""
+    return json.loads(latex_escapes(_FENCE.sub("", str(text or "").strip())))
 RETRY_PAUSE = 2.0                       # seconds, times the attempt number (tests set 0)
 BUSY = (408, 429, 500, 502, 503, 504)   # statuses worth asking again
 SIGN_IN_WORDS = {401: "The Google sign-in has expired. Sign in again in Settings, then press Try again.",
@@ -195,7 +226,7 @@ class Session:
                     problem = "PW AI's answer was cut off"
                     continue
                 try:
-                    found = json.loads(_FENCE.sub("", text.strip()))
+                    found = loads(text)
                 except ValueError:
                     problem = "PW AI's answer was cut off" if finish == "MAX_TOKENS" else "PW AI's answer was not readable"
                     continue

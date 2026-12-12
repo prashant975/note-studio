@@ -76,3 +76,31 @@ def test_shape_problems_are_named(change, words):
     broken = copying.deepcopy(model.SAMPLE_COPY)
     change(broken)
     assert any(words in problem for problem in model.validate_copy(broken))
+
+
+def test_untagged_latex_becomes_one_equation_with_its_words_kept_as_text():
+    """The user, 12 Dec 2026: "∴ K = \\frac{…}{…} \\quad \\left(\\text{or } … \\right)" printed as raw LaTeX: only
+    each \\frac became maths. The whole stretch of maths round the commands is now one equation;
+    \\text{or } stays a word, and a part label before it stays text."""
+    line = r"∴ K = \frac{2K_1K_2}{K_1 + K_2} \quad \left(\text{or } \frac{2}{K} = \frac{1}{K_1} + \frac{1}{K_2} \right)"
+    runs = model.runs(line, bold=True)
+    assert [r.math for r in runs] == ["inline", "", "inline", ""]
+    assert runs[0].text == r"∴ K = \frac{2K_1K_2}{K_1 + K_2} \quad \left(" and runs[1].text == "or "
+    assert runs[2].text == r"\frac{2}{K} = \frac{1}{K_1} + \frac{1}{K_2} \right" and runs[3].text == ")"
+    assert not any("\\" in r.text for r in runs if not r.math)
+    assert _looks(r"(a) \sqrt{2} \times 3, so") == [("(a) ", False, "", ""), (r"\sqrt{2} \times 3", False, "", "inline"),
+                                                   (", so", False, "", "")]
+    assert _looks(r"Use \lim_{x\to 0} \frac{\sin x}{x} = 1 here.") == [
+        ("Use ", False, "", ""), (r"\lim_{x\to 0} \frac{\sin x}{x} = 1", False, "", "inline"), (" here.", False, "", "")]
+    assert _looks(r"The \text{Mean} only") == [("The Mean only", False, "", "")]
+    assert _looks(r"half (that is \frac{1}{2}).")[1:] == [(r"\frac{1}{2}", False, "", "inline"), (").", False, "", "")]
+
+
+def test_plain_maths_in_answer_lines_reads_bracketed_fractions_and_powers():
+    """Screenshot of 12 Dec 2026: "φ = tan^(−1)(1/(ωCR))" and "1/f = 1/v − 1/u" printed as typed."""
+    looks = [(r.text, r.math) for r in model.runs("φ = tan^(−1)(1/(ωCR)) and (a + b)/2", plain_math=True)]
+    assert looks == [("φ = ", ""), ("tan^{-1}", "inline"), ("(", ""), (r"\frac{1}{ωCR}", "inline"), (") and ", ""),
+                     (r"\frac{a + b}{2}", "inline")]
+    assert [r.math for r in model.runs("OR: 1/f = 1/v − 1/u", plain_math=True)] == ["", "inline", "", "inline", "",
+                                                                                  "inline"]
+    assert model.runs("(i)/(ii) and 12/05/2024", plain_math=True) == [model.Run("(i)/(ii) and 12/05/2024")]

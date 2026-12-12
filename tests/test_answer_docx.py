@@ -171,7 +171,10 @@ def test_every_body_line_sits_on_the_rules(built):
     assert paragraphs
     for p in paragraphs:
         rule, line = _line(p)
-        assert rule == "exact" and line % 440 == 0 and line > 0
+        # a line of plain text is exact; tall maths and pictures are at least whole lines (Word cut
+        # off what did not fit in an exact line: the user, 12 Dec 2026)
+        tall = bool(p.xpath(".//m:f | .//m:rad | .//m:sSubSup | .//wp:inline"))
+        assert rule == ("atLeast" if tall else "exact") and line % 440 == 0 and line > 0
         spacing = p.find("w:pPr/w:spacing", NS)
         assert int(spacing.get(qn("w:before"))) % 440 == 0 and spacing.get(qn("w:after")) == "0"
         assert p.find("w:pPr/w:widowControl", NS).get(qn("w:val")) == "0"
@@ -300,10 +303,10 @@ def test_maths_are_native_equations_and_tall_maths_take_two_lines(built):
     display = body.xpath(".//m:oMathPara")
     assert len(display) == 1
     holder = display[0].getparent()
-    assert _line(holder) == ("exact", 880)
+    assert _line(holder) == ("atLeast", 880)
     assert holder.find("w:pPr/w:jc", NS).get(qn("w:val")) == "center"
     formula = _find(doc, "2.\tFormula: ")
-    assert formula._p.xpath("./m:oMath") and _line(formula._p) == ("exact", 880)
+    assert formula._p.xpath("./m:oMath") and _line(formula._p) == ("atLeast", 880)
     assert _line(_find(doc, "1.\tGiven: ")._p) == ("exact", 440)
     colours = {c.get(qn("w:val")) for c in body.xpath(".//m:oMath//w:color")}
     assert colours == {"1F3A93"}
@@ -316,7 +319,7 @@ def test_simple_maths_stays_one_line_and_bad_latex_falls_back_to_text(tmp_path):
     blocks.append({"type": "text", "text": "Stacked: [[MATH_INLINE: x_1^2]]"})
     _, _, doc = _build(tmp_path, copy)
     assert _line(_find(doc, "1.\tArea: ")._p) == ("exact", 440)
-    assert _line(_find(doc, "Stacked: ")._p) == ("exact", 880)
+    assert _line(_find(doc, "Stacked: ")._p) == ("atLeast", 880)
 
 
 def test_symbols_the_equation_kit_does_not_know_are_symbols_not_words(tmp_path):
@@ -428,7 +431,9 @@ def test_picture_slot_size_and_numbered_caption(built, tmp_path):
     assert int(extent.get("cx")) == Cm(12.6).emu                    # 1.4 times the 9 cm asked for
     height_pt = int(extent.get("cy")) / 12700
     rule, line = _line(holder._p)
-    assert rule == "exact" and line % 440 == 0 and line == (math.ceil(height_pt / 22) + 1) * 440
+    room = height_pt + docx_writer.TEXT_EXTENT[1] * 12 + docx_writer.PICTURE_ROOM_PT
+    assert rule == "atLeast" and line % 440 == 0 and line == math.ceil(room / 22) * 440
+    assert line / 20 * 0.8 < height_pt                  # an exact slot this size would cut its top off
     assert holder.alignment == 1 and holder.paragraph_format.keep_with_next is True
     paragraphs = doc.paragraphs
     caption = paragraphs[[p._p for p in paragraphs].index(holder._p) + 1]      # right under the picture
@@ -623,3 +628,28 @@ def test_one_blank_rule_between_subpart_explanations(tmp_path):
     assert _find(doc, "(i) First").paragraph_format.space_before.pt == 0
     assert _find(doc, "(ii) Two").paragraph_format.space_before.pt == 22
     assert _find(doc, "(ii) Second").paragraph_format.space_before.pt == 22
+
+
+def test_maths_that_reaches_far_below_its_line_gets_more_lines_and_is_never_cut(tmp_path):
+    """The user, 12 Dec 2026: the bottoms of fractions were cut off. Word sets an exact line's baseline
+    80 % of the way down, so two lines (44 pt) keep 8.8 pt below it; these reach further. Word's tall
+    lines are "at least" whole lines, as many as the maths needs."""
+    nested = (r"R_A = \frac{G\left(\frac{I_g G}{I_0 - I_g}\right)}{\frac{I_g G}{I_0 - I_g} + G} = "
+              r"\frac{G I_g}{I_0}")
+    subscripts = r"\frac{1}{C_2} = \frac{1}{C_a} + \frac{1}{C_b}"
+    for latex in (nested, subscripts):
+        assert docx_writer.maths_extent(latex, 12, display=True)[1] > 0.2 * 44
+    assert docx_writer.maths_extent(r"\frac{1}{v} + \frac{1}{u}", 12, display=False)[1] < 0.2 * 44
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    blocks = copy["sections"][1]["questions"][0]["blocks"]
+    blocks += [{"type": "equation", "text": f"[[MATH_BLOCK: {nested}]]"},
+               {"type": "equation", "text": f"[[MATH_BLOCK: {subscripts}]]"}]
+    _, _, doc = _build(tmp_path, copy)
+    held = [p.getparent() for p in doc.element.body.xpath(".//m:oMathPara")]
+    heights = {"".join(t.text for t in p.iter(qn("m:t")))[:3]: _line(p) for p in held}
+    assert heights["RA="] == ("atLeast", 3 * 440)
+    assert heights["1C2"] == ("atLeast", 2 * 440)
+    _, _, google = _build(tmp_path, copy, printer="google")
+    formulas = [p for p in google.element.body.iter(qn("w:p")) if p.xpath(".//wp:docPr[@name='formula']")]
+    lines = sorted(_line(p)[1] // 433 for p in formulas)
+    assert all(_line(p)[0] == "exact" for p in formulas) and lines[-1] >= 3       # the nested one, unshrunk

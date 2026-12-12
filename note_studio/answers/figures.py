@@ -7,11 +7,16 @@ For each FIGURE in COPY["figures"], in order, up to THREADS at a time:
                       the PDF page box is rendered at 220 dpi, or the Word file's picture is
                       taken by its number. Its colours and contents are preserved. If it cannot
                       be recovered, the copy leaves a labelled box and reports the problem.
-    2 drawn by PW AI  when drawing is on: a short, fixed line-diagram style, the kind's rules, the
+    2 drawn by PW AI  when drawing is on, by two routes: SVG written by the text model (kind
+                      "figure svg", the notes models; drawn into a picture here) and the picture
+                      model. Structures, circuits, graphs, geometry and ray diagrams try SVG first
+                      (typed labels, exact lines); biology, apparatus and the rest the picture model
+                      first. Each asks with a fixed line-diagram style, the kind's rules, the
                       description and the exact labels. Each drawing is checked (kind "figure
                       check", the qc models): labels misspelled or missing, extra text, and for
-                      ray and circuit diagrams whether the physics is right. Two tries, the second
-                      told the first one's faults; the better usable drawing is kept.
+                      ray, circuit, structure, graph and geometry diagrams whether the science is
+                      right. Two tries a route, the second told the first one's faults; the better
+                      usable drawing is kept, else the other route tries.
    3 a box           what neither gives: a labelled box the team draws in. A map without a
                       source picture is a box with the places to mark.
 
@@ -40,9 +45,10 @@ from typing import Callable
 from ..typeset import ai
 from .model import FIGURE_KINDS
 
-PROMPT_VERSION = "answer-figures-v1"      # change it whenever a prompt below changes
+PROMPT_VERSION = "answer-figures-v2"      # change it whenever a prompt below changes
 THREADS = 3
 DPI = 220
+WIDEN = 25                  # 0-1000 of the page: how far a tight PDF box may grow over a cut drawing
 BORDER = 12                 # white pixels kept round a trimmed picture
 MIN_SIDE = 60               # a picture smaller than this on a side is too small to print
 MIN_INK = 0.002             # less ink than this share of the trimmed picture: almost blank
@@ -71,7 +77,8 @@ HINTS = {
     "circuit": "Standard symbols (cell or battery, plug key, ammeter (A), voltmeter (V), rheostat, resistor) "
                "joined by straight wires in a rectangular loop.",
     "graph": "Both axes labelled with the quantity and its unit.",
-    "chemistry_structure": "Show every atom and every bond.",
+    "chemistry_structure": "Each atom's symbol written exactly once, at that atom; bond lines from atom to atom; "
+                           "lone pairs as two dots; the molecule's true shape in 2D as NCERT draws it.",
 }
 FIX = " A first drawing had these faults; avoid them: "
 
@@ -91,13 +98,78 @@ PHYSICS = {
     "circuit": " Check the physics too: every component is drawn with its standard symbol (cell or battery, plug "
                "key, ammeter (A) in series, voltmeter (V) across the part, rheostat, resistor) and the wires make "
                "one closed circuit. Put each physics fault in \"faults\".",
+    "chemistry_structure": " Check the chemistry too: every atom's symbol appears exactly once (an atom written "
+                           "twice, or a symbol with no bond, is a fault), the bonds and lone pairs are those of "
+                           "the molecule, and its shape is the one NCERT gives. Put each chemistry fault in "
+                           "\"faults\".",
+    "graph": " Check the graph too: both axes are labelled with quantity and unit, and the curve has the right "
+             "shape. Put each fault in \"faults\".",
+    "maths": " Check the figure too: it matches the question's measures and every point is labelled once. Put "
+             "each fault in \"faults\".",
 }
+
+# Drawn as SVG by the text model first (the user, 12 Dec 2026: the picture model drew XeOF4 with Xe
+# twice, and a meter bridge was left as a box): its labels are typed text, so they are never
+# misspelled, doubled or blurred, and lines are exact. The picture model is the fallback, and the
+# first choice for the rest (biology, apparatus).
+SVG_KINDS = ("chemistry_structure", "circuit", "graph", "maths", "ray")
+SVG_LIMIT = 60000           # characters: an SVG longer than this is not a clean line diagram
+SVG_PIXELS = 1600           # the rendered picture's longer side
+SVG_SCHEMA = {"type": "object", "properties": {"svg": {"type": "string"}}, "required": ["svg"]}
+SVG_SYSTEM = """You draw one diagram for a board-exam solved answer copy as SVG code; a program turns it \
+into the printed picture. Reply with JSON: {{"svg": "<svg …>…</svg>"}}.
+
+THE SVG
+- One <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="W" height="H">, W and H between 300 \
+and 900, the drawing filling it with a margin of about 20.
+- Only line, polyline, polygon, path, rect, circle, ellipse, text and tspan. No image, script, style, CSS \
+class, marker, filter, gradient or link.
+- White background. Black lines, stroke-width 2 (1.5 for fine detail), fill="none" on outlines; no colour, \
+shading or 3D.
+- Text: font-family="Arial", font-size 16 to 20, black, upright. A subscript or superscript is a tspan with \
+font-size 12 and dy, or a Unicode character (H₂O, SO₄²⁻, ε₀, R₁).
+- An arrowhead is a small filled polygon at the end of its line.
+- Each label sits in empty space near its part, never across a line; a label away from its part has a thin \
+straight leader line touching the part. No two labels overlap.
+- No title, caption, figure number or other text: only the labels asked for and the values the description \
+gives.
+
+DRAW IT CORRECTLY
+{rules}"""
+SVG_RULES = {
+    "chemistry_structure": "- The structure as NCERT draws it: each atom's symbol written exactly once, at that "
+                           "atom; bond lines from atom to atom, stopping just short of the symbols; a double bond as "
+                           "two parallel lines, a triple bond as three; lone pairs as two dots beside their atom; the "
+                           "shape (linear, bent, trigonal, tetrahedral, square planar, square pyramidal, trigonal "
+                           "bipyramidal, octahedral …) laid out in 2D with its true bond angles. Never draw an atom "
+                           "twice or a bond to nothing.",
+    "circuit": "- Standard symbols: a cell as a long and a short parallel line (a battery as several cells), a "
+               "resistor as a zigzag or a small rectangle, a key or switch, an ammeter, voltmeter or galvanometer as "
+               "a circle with A, V or G inside, a rheostat with its arrow, a jockey as a small arrowhead touching the "
+               "wire. Wires are straight horizontal and vertical lines meeting at right angles with a dot at each "
+               "junction, and the circuit closes. Meters in series or across the part as the description says.",
+    "graph": "- Two axes with arrowheads, the origin O, each axis labelled with its quantity and unit; the curve "
+             "drawn with its true shape through computed points (a path or polyline); key points marked and "
+             "labelled, with dashed lines to the axes where a value is read.",
+    "maths": "- A geometry figure to scale from the question's measures: straight sides, each point labelled once "
+             "with its letter just outside the figure, right angles marked with a small square, equal sides with "
+             "tick marks, angles with small arcs and their values, lengths beside their sides.",
+    "ray": "- The principal axis as a straight line; the mirror or lens drawn standard (a lens as a thin double "
+           "convex or double concave outline, a mirror as a curve with short hatching on its back); P, F, C (or O, "
+           "F, 2F) marked on the axis; each ray a straight line with an arrowhead showing its direction and obeying "
+           "the ray rules (parallel to the axis then through F; through F then parallel; through C or the optical "
+           "centre undeviated); the object and the image as arrows, the image where the rays meet (dashed lines for "
+           "a virtual image).",
+}
+_SVG = re.compile(r"<svg\b.*?</svg>", re.S | re.I)
+_SVG_UNSAFE = re.compile(r"<\s*(?:script|foreignObject|iframe|image|use|style)\b|\bhref\s*=|\bon\w+\s*=", re.I)
 
 
 # --------------------------------------------------------------------------- pictures from the files
 def crop_pdf(pdf: bytes, page: int, box: list, *, dpi: int = DPI) -> bytes | None:
     """Render the referenced PDF region as PNG. Page numbers start at 1 and box
-    coordinates run from 0 to 1000 across the page."""
+    coordinates run from 0 to 1000 across the page. A box drawn a little tight (a label cut
+    through at its edge) is widened over the drawing that runs past it, up to WIDEN of the page."""
     try:
         x0, y0, x1, y1 = (float(v) for v in box)
         number = int(page)
@@ -117,13 +189,60 @@ def crop_pdf(pdf: bytes, page: int, box: list, *, dpi: int = DPI) -> bytes | Non
                 return None
             sheet = document[number - 1]
             area = sheet.rect
-            clip = pymupdf.Rect(area.x0 + area.width * x0 / 1000, area.y0 + area.height * y0 / 1000,
-                                area.x0 + area.width * x1 / 1000, area.y0 + area.height * y1 / 1000)
+            wide = (max(0.0, x0 - WIDEN), max(0.0, y0 - WIDEN), min(1000.0, x1 + WIDEN), min(1000.0, y1 + WIDEN))
+            clip = pymupdf.Rect(area.x0 + area.width * wide[0] / 1000, area.y0 + area.height * wide[1] / 1000,
+                                area.x0 + area.width * wide[2] / 1000, area.y0 + area.height * wide[3] / 1000)
             zoom = dpi / 72
-            return sheet.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, alpha=False,
-                                    annots=True).tobytes("png")
+            png = sheet.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, alpha=False,
+                                   annots=True).tobytes("png")
     except Exception:                       # noqa: BLE001 - any unreadable file is "not there"
         return None
+    span_x, span_y = (wide[2] - wide[0]) or 1.0, (wide[3] - wide[1]) or 1.0
+    return _widened(png, ((x0 - wide[0]) / span_x, (y0 - wide[1]) / span_y,
+                          (x1 - wide[0]) / span_x, (y1 - wide[1]) / span_y))
+
+
+def _widened(png: bytes, inner: tuple[float, float, float, float]) -> bytes:
+    """The asked box (``inner``: its share of the rendered area) cut from the wider render. Where
+    the drawing runs through the box's edge, that side moves out to the first clean line beyond
+    (kept as a white edge), or stays put when the ink runs on to the end of the margin (the next
+    question's text)."""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        with Image.open(io.BytesIO(png)) as opened:
+            image = opened.convert("RGB")
+        ink = np.asarray(image.convert("L")) < INK_LEVEL
+        height, width = ink.shape
+        left, top = round(inner[0] * width), round(inner[1] * height)
+        right, bottom = max(left + 1, round(inner[2] * width)), max(top + 1, round(inner[3] * height))
+        across, down = slice(left, right), slice(top, bottom)
+
+        def reach(lines: range, cut) -> int | None:
+            """The first clean line going out, or None when the ink never stops."""
+            for at in lines:
+                if not cut(at).any():
+                    return at
+            return None
+
+        if top > 0 and ink[top, across].any():
+            clean = reach(range(top - 1, -1, -1), lambda y: ink[y, across])
+            top = clean if clean is not None else top
+        if bottom < height and ink[bottom - 1, across].any():
+            clean = reach(range(bottom, height), lambda y: ink[y, across])
+            bottom = clean + 1 if clean is not None else bottom
+        if left > 0 and ink[down, left].any():
+            clean = reach(range(left - 1, -1, -1), lambda x: ink[down, x])
+            left = clean if clean is not None else left
+        if right < width and ink[down, right - 1].any():
+            clean = reach(range(right, width), lambda x: ink[down, x])
+            right = clean + 1 if clean is not None else right
+        out = io.BytesIO()
+        image.crop((left, top, right, bottom)).save(out, format="PNG")
+        return out.getvalue()
+    except Exception:                       # noqa: BLE001 - the render as it came
+        return png
 
 
 def word_picture(source, index: int) -> bytes | None:
@@ -270,6 +389,55 @@ def check_prompt(figure: dict) -> str:
                         physics=PHYSICS.get(_kind(figure), ""))
 
 
+def svg_system(figure: dict) -> str:
+    """The SVG route's instructions: the fixed SVG rules and the kind's drawing rules."""
+    return SVG_SYSTEM.format(rules=SVG_RULES.get(_kind(figure), "- Draw only what the description says, as a "
+                                                                 "clean labelled NCERT line diagram."))
+
+
+def svg_request(figure: dict, faults: list[str] | None = None) -> str:
+    """What to draw: the description, the exact labels and (on the second try) the first drawing's faults."""
+    labels = _labels(figure)
+    description = _clip(" ".join(str(figure.get("description") or "").split()), 1500) or "a labelled diagram"
+    text = f"Draw: {description}"
+    if not text.endswith((".", "!", "?", "…")):
+        text += "."
+    if labels:
+        text += " Labels, spelled exactly, each once: " + ", ".join(f'"{l}"' for l in labels) + "."
+    fixes = "; ".join(f for f in (faults or []) if f)
+    if fixes:
+        text += FIX + _clip(fixes, 800) + "."
+    return text
+
+
+def clean_svg(text) -> str | None:
+    """The model's SVG, or None when there is none, it is too long, or it could do more than draw
+    (scripts, pictures, links)."""
+    found = _SVG.search(str(text or ""))
+    if not found or len(found.group(0)) > SVG_LIMIT or _SVG_UNSAFE.search(found.group(0)):
+        return None
+    svg = found.group(0)
+    if "xmlns=" not in svg[:300]:
+        svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    return svg
+
+
+def svg_picture(svg: str) -> bytes | None:
+    """The SVG drawn as a PNG on white, its longer side about SVG_PIXELS (PyMuPDF), or None."""
+    try:
+        import pymupdf
+
+        with _PDF_LOCK, pymupdf.open(stream=svg.encode("utf-8"), filetype="svg") as document:
+            page = document[0]
+            longest = max(page.rect.width, page.rect.height)
+            if not longest > 0:
+                return None
+            zoom = min(8.0, max(1.0, SVG_PIXELS / longest))
+            return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
+    except Exception:                       # noqa: BLE001 - an SVG that cannot be drawn is "no picture"
+        return None
+
+
 def check_schema() -> dict:
     text = {"type": "string"}
     return {"type": "object", "properties": {
@@ -395,22 +563,67 @@ def _check(figure: dict, picture: bytes, models: dict, paid: _Paid, used: dict) 
     return found.get("usable") is not False, _issues(found if isinstance(found, dict) else {}), True
 
 
-def _draw(figure: dict, models: dict, paid: _Paid, used: dict) -> tuple[bytes | None, list[str]]:
-    """(the better usable drawing of two tries, its problems), or (None, why it is a box)."""
+def _picture_maker(figure: dict, models: dict, paid: _Paid, used: dict) -> Callable[[list[str]], bytes]:
+    """One drawing by the picture model (the image route)."""
+    def make(faults: list[str]) -> bytes:
+        session = paid.get()
+        drawn = session.image(list(models.get("figures") or []), drawing_prompt(figure, faults))
+        used["figure"] += 1
+        return drawn
+    return make
+
+
+def _svg_maker(figure: dict, models: dict, paid: _Paid, used: dict) -> Callable[[list[str]], bytes]:
+    """One drawing as SVG by the text model, turned into a picture here."""
+    def make(faults: list[str]) -> bytes:
+        session = paid.get()
+        found = session.json("figure svg", list(models.get("notes") or []), svg_system(figure),
+                             [{"text": svg_request(figure, faults)}], SVG_SCHEMA, max_tokens=16000)
+        used["figure svg"] += 1
+        svg = clean_svg(found.get("svg") if isinstance(found, dict) else "")
+        if svg is None:
+            raise ai.AIError("the drawing came back without a usable SVG")
+        picture = svg_picture(svg)
+        if picture is None:
+            raise ai.AIError("the SVG drawing could not be turned into a picture")
+        return picture
+    return make
+
+
+def _drawn(figure: dict, models: dict, paid: _Paid, used: dict) -> tuple[bytes | None, list[str]]:
+    """(a usable drawing, its problems) from the first route that gives one: SVG by the text model
+    first for SVG_KINDS, else the picture model first, the other route next. (None, why it is a
+    box) when neither does. Without a text model only the picture model draws."""
+    routes = [_picture_maker(figure, models, paid, used)]
+    if models.get("notes"):
+        svg = _svg_maker(figure, models, paid, used)
+        routes = [svg, *routes] if _kind(figure) in SVG_KINDS else [*routes, svg]
+    problems: list[str] = []
+    for make in routes:
+        picture, more = _draw(figure, models, paid, used, make)
+        if picture:
+            return picture, more
+        problems += [p for p in more if p not in problems]
+    return None, problems
+
+
+def _draw(figure: dict, models: dict, paid: _Paid, used: dict,
+          make: Callable[[list[str]], bytes] | None = None) -> tuple[bytes | None, list[str]]:
+    """(the better usable drawing of two tries, its problems), or (None, why it is a box).
+    ``make(faults)`` draws once (the picture model when not given)."""
+    make = make or _picture_maker(figure, models, paid, used)
     tries: list[tuple[bytes, bool, list[str]]] = []
     errors: list[str] = []
     faults: list[str] = []
     for _attempt in range(2):
-        session = paid.get()
         try:
-            drawn = session.image(list(models.get("figures") or []), drawing_prompt(figure, faults))
+            drawn = make(faults)
         except ai.AIError as exc:
             if _stops(exc):
                 paid.stop(exc)
                 raise
             errors.append(str(exc))
             continue
-        used["figure"] += 1
         picture = tidy_picture(drawn)
         if picture is None:
             errors.append("the picture came back empty")
@@ -436,7 +649,7 @@ def _draw(figure: dict, models: dict, paid: _Paid, used: dict) -> tuple[bytes | 
 def _make(ident: str, figure: dict, sources: dict, draw: bool, models: dict,
           paid: _Paid) -> tuple[dict, bytes | None, dict]:
     """(FIGURE_RESULT without its path, the picture or None, paid calls by kind) for one figure."""
-    used = {"figure": 0, "figure check": 0}
+    used = {"figure": 0, "figure svg": 0, "figure check": 0}
     kind = _kind(figure)
     try:
         ref = figure.get("ref")
@@ -449,7 +662,7 @@ def _make(ident: str, figure: dict, sources: dict, draw: bool, models: dict,
             return _result(ident, "box", kind, [MAP_WORDS]), None, used
         if not draw:
             return _result(ident, "box", kind, [OFF_WORDS]), None, used
-        picture, more = _draw(figure, models, paid, used)
+        picture, more = _drawn(figure, models, paid, used)
         if picture:
             return _result(ident, "ai", kind, more, picture), picture, used
         return _result(ident, "box", kind, more), None, used
@@ -511,7 +724,7 @@ def _share_cost(paid: _Paid, results: dict, used: dict) -> None:
         except (TypeError, ValueError, IndexError):
             continue
         totals[kind] = totals.get(kind, 0.0) + cost
-    made = {kind: sum(u.get(kind, 0) for u in used.values()) for kind in ("figure", "figure check")}
+    made = {kind: sum(u.get(kind, 0) for u in used.values()) for kind in ("figure", "figure svg", "figure check")}
     for ident, counts in used.items():
         share = sum(counts.get(kind, 0) * totals.get(kind, 0.0) / made[kind] for kind in made if made[kind])
         if ident in results:

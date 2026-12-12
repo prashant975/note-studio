@@ -103,6 +103,7 @@ ENLARGE = 1.4                    # diagrams print this many times the width they
 PICTURE_WIDTH_CM = (6.0, 15.0)
 PICTURE_HEIGHT_CM = 12.0
 DEFAULT_WIDTH_CM = 9.0
+PICTURE_ROOM_PT = 8.0            # Word: at least this much room above a picture in its slot
 BOX_LINES = 5                    # a labelled box is at least this many ruled lines tall
 CELL_MARGIN = 100                # twips, left and right inside a table cell (top and bottom are 0)
 BORDER = 4                       # eighths of a point: a thin line
@@ -459,6 +460,88 @@ def _tall(latex: str) -> bool:
     return bool(_TALL.search(latex) or _STACKED.search(latex))
 
 
+# How far maths reaches above and below its baseline in Word, in em (Cambria Math's layout
+# constants, rounded up). A line of fixed height cuts off what does not fit: Word sets a line's
+# baseline 80 % of the way down, so a two-line (44 pt) line keeps only 8.8 pt below it, and a
+# display fraction with a subscript in its denominator reaches 14 pt down (the user, 12 Dec 2026:
+# the bottoms of fractions were cut off).
+_GLYPH = (0.76, 0.26)               # a letter, digit or bracket
+_LARGE = (0.95, 0.45)               # ∫ ∑ ∏
+_LARGE_SIGNS = set("∫∬∭∮∑∏")
+_SCRIPT_SIZE = 0.71                 # a script's size / the text's
+_AXIS = 0.25                        # the fraction bar above the baseline
+_FRACTION_LAYOUT = {True: (0.68, 0.69, 0.20), False: (0.40, 0.35, 0.07)}   # display?: numerator up, denominator down, gap
+TEXT_EXTENT = (0.952, 0.269)        # Calibri's ascent and descent
+MATH_ROOM_PT = 3.0                  # room Word may add round a formula
+
+
+def _extent(nodes: list, display: bool, scale: float) -> tuple[float, float]:
+    ascent = descent = 0.0
+    for node in nodes:
+        up, down = _node_extent(node, display, scale)
+        ascent, descent = max(ascent, up), max(descent, down)
+    return ascent, descent
+
+
+def _node_extent(node, display: bool, scale: float) -> tuple[float, float]:
+    """(ascent, descent) in em of one equation_kit node, in display or text style."""
+    kind = node[0]
+    if kind in ("txt", "fn"):
+        text = str(node[1] or "").strip()
+        if not text:
+            return 0.0, 0.0
+        up, down = _LARGE if any(c in _LARGE_SIGNS for c in text) else _GLYPH
+        return up * scale, down * scale
+    if kind == "grp":
+        return _extent(node[1], display, scale)
+    if kind == "acc":
+        up, down = _node_extent(node[2], display, scale)
+        return up + 0.25 * scale, down
+    if kind == "rad":
+        up, down = _node_extent(node[2], display, scale)
+        return up + 0.18 * scale, down + 0.08 * scale
+    if kind == "frac":                  # numerator and denominator one style smaller
+        inner = scale if display else max(0.5, scale * _SCRIPT_SIZE)
+        top_up, top_down = _node_extent(node[1], False, inner)
+        low_up, low_down = _node_extent(node[2], False, inner)
+        shift_up, shift_down, gap = _FRACTION_LAYOUT[display]
+        numerator = max(shift_up * scale, (_AXIS + 0.04 + gap) * scale + top_down)
+        denominator = max(shift_down * scale, (gap - _AXIS + 0.04) * scale + low_up)
+        return numerator + top_up, denominator + low_down
+    if kind in ("sup", "sub", "subsup"):
+        base = node[1]
+        up, down = _node_extent(base, display, scale)
+        small = max(0.5, scale * _SCRIPT_SIZE)
+        if kind == "sub" and base[0] == "fn" and base[1] == "lim":       # the approach under "lim"
+            low_up, low_down = _node_extent(node[2], False, small)
+            return up, down + 0.1 * scale + low_up + low_down
+        sup = node[3] if kind == "subsup" else node[2] if kind == "sup" else None
+        sub = node[2] if kind in ("sub", "subsup") else None
+        if sup is not None:
+            sup_up, _ = _node_extent(sup, False, small)
+            up = max(up, max(0.36 * scale, up - 0.3 * scale) + sup_up)
+        if sub is not None:
+            _, sub_down = _node_extent(sub, False, small)
+            down = max(down, max(0.25 * scale, down + 0.05 * scale) + sub_down)
+        return up, down
+    return 0.0, 0.0
+
+
+def maths_extent(latex: str, size: float, *, display: bool) -> tuple[float, float]:
+    """(above, below) the baseline in points: how far the formula reaches in Word."""
+    try:
+        nodes = _maths().parse_latex(prepare_latex(latex)[0])
+    except Exception:                    # noqa: BLE001 - a formula the kit cannot read is text
+        return TEXT_EXTENT[0] * size, TEXT_EXTENT[1] * size
+    up, down = _extent(nodes, display, 1.0)
+    return up * size, down * size
+
+
+def ruled_lines(height_pt: float) -> int:
+    """Whole ruled lines that hold ``height_pt``."""
+    return max(1, math.ceil(height_pt / LINE_PT - 1e-6))
+
+
 FIGURE_WORD = {"hindi": "चित्र", "sanskrit": "चित्र"}       # other copies say "Fig."
 
 
@@ -488,10 +571,11 @@ def picture_size(px_width: int, px_height: int, width_cm) -> tuple[float, float]
 
 
 def _format(paragraph, *, left: int = 0, hanging: int = 0, align=None, keep: bool | None = None,
-            lines: int = 1, before: int = 0, tab: int = 0, band: int = LINE) -> None:
+            lines: int = 1, before: int = 0, tab: int = 0, band: int = LINE, least: bool = False) -> None:
     """The rule every line follows (§1.6): exact whole ruled lines (``band`` twips each), no
     spacing after, widow control off, direct indents. The space before is always whole 22 pt
-    lines: Google Docs does not stretch it as it does a line's height."""
+    lines: Google Docs does not stretch it as it does a line's height. ``least``: at least that
+    many lines (Word's tall maths and pictures), so Word never cuts off what does not fit."""
     fmt = paragraph.paragraph_format
     if keep is not None:
         fmt.keep_with_next = keep
@@ -499,7 +583,7 @@ def _format(paragraph, *, left: int = 0, hanging: int = 0, align=None, keep: boo
     fmt.space_before = Twips(before * LINE)
     fmt.space_after = Twips(0)
     fmt.line_spacing = Twips(lines * band)
-    fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+    fmt.line_spacing_rule = WD_LINE_SPACING.AT_LEAST if least else WD_LINE_SPACING.EXACTLY
     fmt.left_indent = Twips(left)
     if hanging:
         fmt.first_line_indent = Twips(-hanging)
@@ -880,7 +964,10 @@ class _Writer:
         self.line([(model.runs(caption, bold=True), NAVY, 11)], align=CENTER)
 
     def picture(self, result: dict) -> bool:
-        """A centred picture in a slot of N whole ruled lines (N = ceil(height / 22 pt) + 1).
+        """A centred picture in a slot of whole ruled lines. Word: at least ceil((height + room) /
+        22 pt) lines: in a line of fixed height Word sets the picture on a baseline 80 % of the way
+        down and cuts off its top (the user, 12 Dec 2026: a circuit's top label was cut). The Google
+        copy: ceil(height / 22 pt) + 1 lines, the picture floating in their middle.
         False when there is no usable picture file."""
         path = Path(str(result.get("path"))) if result.get("path") else None
         if result.get("source") == "box" or path is None or not path.is_file():
@@ -892,8 +979,11 @@ class _Writer:
         trimmed = trimmed_picture(path) if result.get("source") == "ai" else None
         picture, px_width, px_height = trimmed or (path.read_bytes(), image.px_width, image.px_height)
         width, height = picture_size(px_width, px_height, result.get("width_cm"))
-        slot = math.ceil(Cm(height).pt / LINE_PT) + 1
-        paragraph = self.paragraph(align=CENTER, keep=True, lines=slot)
+        if self.printer == "google":
+            slot, least = math.ceil(Cm(height).pt / LINE_PT) + 1, False
+        else:
+            slot, least = ruled_lines(Cm(height).pt + TEXT_EXTENT[1] * 12 + PICTURE_ROOM_PT), True
+        paragraph = self.paragraph(align=CENTER, keep=True, lines=slot, least=least)
         if self.printer == "google":                     # over its empty lines, in their middle
             x = (TEXT_WIDTH / 20 - Cm(width).pt) / 2
             top = slot * LINE_PT / 2 - RULE_LIFT_PT["google"] - Cm(height).pt / 2
@@ -933,12 +1023,23 @@ class _Writer:
         self.after_table = False
         return paragraph
 
-    def tall(self, runs: list[model.Run], display: bool) -> bool:
-        """Does the line need two ruled lines? In Word: any tall maths. In the Google copy only a
-        whole-line formula (its picture): the maths inside a line of text is text there."""
-        if self.printer == "google" and not display:
-            return False
-        return any(run.math and _tall(run.text) for run in runs)
+    def height(self, runs: list[model.Run], display: bool, size: float) -> tuple[int, bool]:
+        """(ruled lines, at least?) for a line of these runs. Word: enough whole lines for its
+        tallest maths (at least two for a fraction, root or stacked script), set "at least" so Word
+        never cuts the maths off. The Google copy: two for a tall whole-line formula, else one (its
+        maths inside a line is text; line() sizes a formula picture itself)."""
+        maths = [run for run in runs if run.math]
+        tall = any(_tall(run.text) for run in maths)
+        if self.printer == "google":
+            return (2 if display and tall else 1), False
+        if not maths:
+            return 1, False
+        up, down = TEXT_EXTENT[0] * size, TEXT_EXTENT[1] * size
+        for run in maths:
+            reach_up, reach_down = maths_extent(run.text, size, display=display)
+            up, down = max(up, reach_up), max(down, reach_down)
+        lines = max(ruled_lines(up + down + MATH_ROOM_PT), 2 if tall else 1)
+        return lines, lines > 1
 
     def blank(self) -> None:
         self.paragraph()
@@ -955,18 +1056,22 @@ class _Writer:
             self.print_mixed_line(pieces, left=left, hanging=hanging, align=align, keep=keep,
                                   before=before, tab=tab, underline=underline)
             return
-        lines = 2 if self.tall(every, bool(display)) else 1
-        paragraph = self.paragraph(left=left, hanging=hanging, align=align, keep=keep, lines=lines, before=before,
-                                   tab=tab)
+        size = max((size for runs, _, size in pieces if runs), default=12)
+        lines, least = self.height(every, bool(display), size)
+        made = None
         if display and self.printer == "google":
-            _, color, size = next(piece for piece in pieces if piece[0])
-            if self.float_formula(paragraph, every[0], color=color, size=size, lines=lines, left=left,
-                                  center=align == CENTER):
-                self.lines += before + lines
-                return paragraph
+            made = self.formula_picture(every[0], size)
+            if made is not None:                         # as many lines as its picture needs
+                lines = ruled_lines(made.height * min(1.0, (TEXT_WIDTH - left) / 20 / made.width) + 2)
+        paragraph = self.paragraph(left=left, hanging=hanging, align=align, keep=keep, lines=lines, before=before,
+                                   tab=tab, least=least)
+        if made is not None:
+            _, color, _ = next(piece for piece in pieces if piece[0])
+            self.float_formula(paragraph, made, color=color, lines=lines, left=left, center=align == CENTER)
+            self.lines += before + lines
+            return paragraph
         for runs, color, size in pieces:
             self.write(paragraph, runs, color=color, size=size, underline=underline, display=display)
-        size = max((size for _, _, size in pieces), default=12)
         self.lines += before + lines * _wrapped(every, TEXT_WIDTH - left, size)
         return paragraph
 
@@ -994,8 +1099,8 @@ class _Writer:
     def cell_line(self, paragraph, pieces: list, width: int, *, keep: bool | None = None) -> int:
         """One line inside a table cell; returns about how many ruled lines it takes."""
         every = [run for runs, _, _ in pieces for run in runs]
-        lines = 2 if self.tall(every, False) else 1
-        _format(paragraph, keep=keep, lines=lines, band=BAND[self.printer])
+        lines, least = self.height(every, False, max(size for _, _, size in pieces))
+        _format(paragraph, keep=keep, lines=lines, band=BAND[self.printer], least=least)
         for runs, color, size in pieces:
             self.write(paragraph, runs, color=color, size=size)
         return lines * _wrapped(every, width, max(size for _, _, size in pieces))
@@ -1046,40 +1151,39 @@ class _Writer:
             omath = holder
         paragraph._p.append(omath)
 
-    def float_formula(self, paragraph, run: model.Run, *, color: RGBColor, size: float, lines: int,
-                      left: int, center: bool) -> bool:
-        """A whole-line formula for Google Docs, as a picture drawn the way LaTeX draws it (the B.Sc.
-        notes' formula pictures): Google's own equations print fractions small, slant words and drop
-        bold. Google makes a line taller than its set height to hold a picture, so the picture floats
-        over the empty line instead: its baseline just above the rule (one ruled line), or its middle
-        on the middle rule (two). False when it cannot be drawn (it then stays an equation)."""
+    @staticmethod
+    def formula_picture(run: model.Run, size: float):
+        """A whole-line formula for Google Docs, drawn the way LaTeX draws it (the B.Sc. notes'
+        formula pictures): Google's own equations print fractions small, slant words and drop bold.
+        None when it cannot be drawn (it then stays an equation)."""
         try:
             from ..typeset import formulas
 
-            made = None
             latex = for_mathtext(run.text)
             tries = ([rf"\mathbf{{{latex}}}"] if run.bold else []) + [latex, kit_symbols(latex)]
             for source in tries:
                 try:
                     made = formulas.render(source, size, display=True)
-                    break
                 except formulas.FormulaError:
                     continue
-            if made is None or made.height <= 0 or made.width <= 0:
-                return False
-            room_w = (TEXT_WIDTH - left) / 20
-            scale = min(1.0, (lines * LINE_PT - 2) / made.height, room_w / made.width)
-            width, height, depth = made.width * scale, made.height * scale, made.depth * scale
-            rule = LINE_PT - RULE_LIFT_PT["google"]            # the first rule under the line's top
-            if lines == 1:
-                top = rule - GOOGLE_SITS - (height - depth)
-            else:
-                top = rule - height / 2
-            x = left / 20 + ((room_w - width) / 2 if center else 0)
-            _float(paragraph, _tinted(made.png, color), x, top, width, height, name="formula")
-            return True
+                return made if made.height > 0 and made.width > 0 else None
         except Exception:                # noqa: BLE001 - the formula is then written as text
-            return False
+            return None
+        return None
+
+    def float_formula(self, paragraph, made, *, color: RGBColor, lines: int, left: int, center: bool) -> None:
+        """Google makes a line taller than its set height to hold a picture, so the formula picture
+        floats over its empty line(s) instead: its baseline just above the rule (one ruled line), or
+        its middle in the middle of its lines (more)."""
+        room_w = (TEXT_WIDTH - left) / 20
+        scale = min(1.0, (lines * LINE_PT - 2) / made.height, room_w / made.width)
+        width, height, depth = made.width * scale, made.height * scale, made.depth * scale
+        if lines == 1:
+            top = LINE_PT - RULE_LIFT_PT["google"] - GOOGLE_SITS - (height - depth)   # on the first rule
+        else:
+            top = lines * LINE_PT / 2 - RULE_LIFT_PT["google"] - height / 2
+        x = left / 20 + ((room_w - width) / 2 if center else 0)
+        _float(paragraph, _tinted(made.png, color), x, top, width, height, name="formula")
 
     def maths_text(self, paragraph, run: model.Run, *, color: RGBColor, size: float) -> None:
         """Maths written as text (the Google copy): Unicode symbols, true minus signs, real

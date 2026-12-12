@@ -514,3 +514,104 @@ def test_each_figure_gets_its_share_of_the_cost(tmp_path):
 def test_no_figures_no_work(tmp_path):
     assert _resolve(tmp_path, {"figures": {}})[0] == {}
     assert _resolve(tmp_path, {})[0] == {}
+
+
+# --------------------------------------------------------------------------- 12 Dec 2026: SVG drawings, tight boxes
+SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 240" width="300" height="240">'
+       '<line x1="150" y1="120" x2="150" y2="40" stroke="black" stroke-width="2"/>'
+       '<line x1="150" y1="120" x2="60" y2="180" stroke="black" stroke-width="2"/>'
+       '<line x1="150" y1="120" x2="240" y2="180" stroke="black" stroke-width="2"/>'
+       '<text x="140" y="130" font-family="Arial" font-size="18">Xe</text>'
+       '<text x="143" y="34" font-family="Arial" font-size="18">O</text>'
+       '<text x="45" y="200" font-family="Arial" font-size="18">F</text>'
+       '<text x="240" y="200" font-family="Arial" font-size="18">F</text></svg>')
+TEXT_MODELS = {**MODELS, "notes": ["text-model"]}
+
+
+class SvgSession(FakeSession):
+    """FakeSession whose "figure svg" calls answer with ``svgs`` in order (the last one repeats)."""
+
+    def __init__(self, svgs, verdicts=()):
+        super().__init__(verdicts)
+        self.svgs = list(svgs)
+        self.asked: list[dict] = []
+
+    def json(self, kind, models, system, parts, schema, max_tokens=65000):
+        if kind != "figure svg":
+            return super().json(kind, models, system, parts, schema, max_tokens)
+        with self.lock:
+            self.asked.append({"models": models, "system": system, "text": parts[-1]["text"]})
+            self.calls.append(["figure svg", models[0], 0.3])
+            return {"svg": self.svgs.pop(0) if len(self.svgs) > 1 else self.svgs[0]}
+
+
+def _resolve_with_text(folder, copy, session):
+    opener = Opener(session)
+    return figures.resolve(opener, TEXT_MODELS, copy, {"paper": None, "key": None}, draw=True, folder=folder,
+                           say=lambda text, pct=None: None)
+
+
+def test_a_structure_is_drawn_as_svg_by_the_text_model_first(tmp_path):
+    """The user, 12 Dec 2026: the picture model drew XeOF4 with "Xe" twice. Structures (and circuits,
+    graphs, geometry, ray diagrams) are written as SVG by the text model: typed labels, exact lines."""
+    figure = _figure("chemistry_structure", ["Xe", "O", "F"], description="XeOF4, square pyramidal, one lone pair")
+    session = SvgSession([SVG])
+    results = _resolve_with_text(tmp_path, {"figures": {"f1": figure}}, session)
+    assert results["f1"]["source"] == "ai" and results["f1"]["problems"] == []
+    assert session.prompts == [] and len(session.asked) == 1 and len(session.checks) == 1
+    asked = session.asked[0]
+    assert asked["models"] == ["text-model"] and figures.SVG_RULES["chemistry_structure"] in asked["system"]
+    assert asked["text"] == 'Draw: XeOF4, square pyramidal, one lone pair. Labels, spelled exactly, each once: ' \
+                            '"Xe", "O", "F".'
+    assert figures.PHYSICS["chemistry_structure"] in session.checks[0]["system"]
+    with Image.open(results["f1"]["path"]) as picture:
+        assert picture.mode == "RGB" and max(picture.size) > 1000          # drawn large, then trimmed
+    assert results["f1"]["cost_inr"] == pytest.approx(0.8)                  # its SVG and its check
+
+
+def test_an_svg_that_cannot_be_used_falls_back_to_the_picture_model(tmp_path):
+    session = SvgSession(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'])
+    results = _resolve_with_text(tmp_path, {"figures": {"f1": _figure("circuit", ["Cell", "Key"])}}, session)
+    assert len(session.asked) == 2 and len(session.prompts) == 1             # two SVG tries, then a picture
+    assert results["f1"]["source"] == "ai"
+    assert Path(results["f1"]["path"]).read_bytes() == figures.tidy_picture(session.drawn[0])
+
+
+def test_biology_keeps_the_picture_model_first_and_svg_comes_second(tmp_path):
+    session = SvgSession([SVG], verdicts=[BAD, BAD, GOOD])
+    results = _resolve_with_text(tmp_path, {"figures": {"f1": _figure()}}, session)
+    assert len(session.prompts) == 2 and len(session.asked) == 1 and results["f1"]["source"] == "ai"
+    assert "A first drawing had these faults" not in session.asked[0]["text"]
+
+
+def test_clean_svg_keeps_only_a_drawing():
+    assert figures.clean_svg("Here it is:\n" + SVG + "\nDone") == SVG
+    assert figures.clean_svg(SVG.replace(' xmlns="http://www.w3.org/2000/svg"', "")).startswith(
+        '<svg xmlns="http://www.w3.org/2000/svg"')
+    for bad in ('<svg><image href="http://x/y.png"/></svg>', '<svg onload="x()"></svg>', "no svg here",
+                "<svg>" + "<line/>" * 20000 + "</svg>"):
+        assert figures.clean_svg(bad) is None
+    assert figures.tidy_picture(figures.svg_picture("<svg>broken") or b"") is None     # nothing drawn: no picture
+
+
+def test_a_tight_pdf_box_is_widened_over_a_label_it_cuts_but_not_over_other_text():
+    """The user, 12 Dec 2026: a circuit's top label "R_S" was cut through."""
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=800)
+    page.insert_text((60, 240), "Q.12 Draw the circuit of a Zener regulator.", fontsize=12)
+    page.insert_text((200, 296), "RS", fontsize=14)                       # glyphs about y 286-296
+    page.draw_rect(pymupdf.Rect(150, 300, 450, 500), color=(0, 0, 0), width=2)
+    data = document.tobytes()
+    document.close()
+    box = [200, 1000 * 291 / 800, 800, 1000 * 520 / 800]                   # its top runs through the label
+    with Image.open(io.BytesIO(figures.crop_pdf(data, 1, box))) as image:
+        height_pt = image.height * 72 / 220
+        top = next(y for y in range(image.height)
+                   if any(image.getpixel((x, y))[0] < 230 for x in range(image.width)))
+    assert 520 - 291 + 4 < height_pt < 520 - 291 + 15                      # the label whole, the question left out
+    assert top > 0                                                          # a white edge above it
+    exact = [200, 1000 * 280 / 800, 800, 1000 * 520 / 800]                 # a clean edge stays exact
+    with Image.open(io.BytesIO(figures.crop_pdf(data, 1, exact))) as image:
+        assert abs(image.height - 240 * 220 / 72) <= 2

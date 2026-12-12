@@ -668,7 +668,10 @@ def test_foundation_offers_the_answer_copy_with_two_drop_zones(client):
     assert tour["title"] == "Solved answer copies (Word)"
     assert {s["href"] for s in tour["steps"]} == {"/new"}
     ids = [t["id"] for t in whats_new.TOURS]
-    assert ids[0] == "2026-12-10-answer-notebook"
+    assert ids[:2] == ["2026-12-12-answer-copy-fixes", "2026-12-10-answer-notebook"]
+    fixes = next(t for t in whats_new.TOURS if t["id"] == "2026-12-12-answer-copy-fixes")
+    assert {s["href"] for s in fixes["steps"]} == {"/new"}
+    assert any("clean line drawings with typed labels" in s for s in guides.for_path("/new")["steps"])
     assert any("faded PW watermark" in s and "ruled lines" in s for s in guides.for_path("/new")["steps"])
     assert "A solved answer copy (Word) from a question paper" in client.get("/settings/system").text
 

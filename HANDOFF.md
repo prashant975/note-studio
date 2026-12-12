@@ -1,5 +1,64 @@
 # Note Studio — Handoff (newest first)
 
+## Answer copy fixes in NoteCraft 2026.12.12.1 — 12 December 2026
+
+The user sent screenshots of solved answer copies: "there are some issue while generaating solved copy answer see
+them and fix the code". Then: "build and install", "and push it to github".
+
+What the screenshots showed, and what changed:
+- **Fraction bottoms cut off** (R_A, μ, 1/C₂, the lens formula). Word sets an exact line's baseline 80 % of the
+  way down, so a two-line (44 pt) line keeps 8.8 pt below it; a display fraction with subscripts reaches about
+  14 pt. `docx_writer.maths_extent` estimates how far each formula reaches (Cambria Math constants over
+  equation_kit's parse tree). Word lines with tall maths are now **at least** that many whole ruled lines
+  (`lineRule="atLeast"`), so Word grows a line instead of cutting it. Nested fractions get 3 lines. The Google
+  print copy sizes each formula picture's lines from the picture itself.
+- **Diagram tops cut off** (the Zener circuit's "R_S"). Exact picture slots of ceil(h/22)+1 lines cut large
+  pictures, and the 1.4× enlargement made it worse. Word slots are now at least ceil((h + 11 pt)/22) lines. The
+  Google copy is unchanged (floats). `figures.crop_pdf` renders WIDEN (25/1000) more of the page and moves a box
+  edge out only when ink runs through it and stops within that margin (`_widened`), so a cut label is kept whole
+  and the next question's text is not.
+- **Raw LaTeX** ("∴ K = \frac{…} \quad \left(\text{or } … \right)"). Only each `\frac` became maths.
+  `model.bare_latex` now makes the whole stretch of maths round any command one equation; `\text{or }` stays a
+  word, and part labels stay text. Plain maths in answer lines also reads `^(−1)` and bracketed fractions
+  (`1/(ωCR)`, `(a + b)/2`), never "(i)/(ii)".
+- **XeOF4 drawn with "Xe" twice; a meter bridge left as a box.** `figures` now has two drawing routes: SVG written by
+  the text model (kind "figure svg", the "notes" models, drawn with PyMuPDF) and the picture model. Structures,
+  circuits, graphs, geometry and ray diagrams try SVG first; biology, apparatus and the rest try the picture
+  model first. Each route has two tries, then the other route. The check also checks chemistry (each atom once,
+  the right shape), graphs and geometry. `PROMPT_VERSION` is now answer-figures-v2, so Try again redraws AI
+  diagrams.
+- **7 ICSE Class 10 Maths runs "Did not finish"** (Windows, 11:58–13:56). Their messages are on the Windows PC
+  and were not seen. Two likely causes are fixed:
+  - `ai.loads` / `latex_escapes`: a single backslash before a LaTeX command inside the JSON answer made it
+    unreadable (`\left`), or silently turned `\frac`, `\times`, `\right` into control characters.
+  - `answer._asked`: a batch whose answer is cut off or unreadable is asked again in halves, down to one question.
+    The answer prompt is unchanged, so the failed runs' saved batches are reused by Try again.
+  - Ask the user for a run page's message if one still stops.
+- Several screenshots ("Q.30 [3 Marks]") were made by 2026.12.9.x. 2026.12.10.1 had already removed the marks,
+  but it still cut fractions and diagrams.
+
+Tests: +11 (`test_answer_checks.py` +3, `test_answer_model.py` +2, `test_answer_docx.py` +1 and the at-least
+rules, `test_answer_figures.py` +5, the tour order in `test_answer_copy.py`). Full suite 782 passed, 21 skipped.
+Word is not on this Mac, so the Word layout was not checked by eye.
+
+**Mac 2026.12.12.1 built (`--without upsc --zip`) and installed** (19:08). Log: `_build/build_macos_20261212_1.log`.
+- NoteCraft was not running.
+- Database (SQLite backup) and categories were copied to `~/NoteStudio_backups/*-before-install-20261212-190620`.
+- The new app was swapped in by move, quarantine cleared, and opened. It answered in about 2 s as 2026.12.12.1.
+  Settings said "Signed in as prashant.kumar15@pw.live", and /new showed the new guide words.
+- The installed runtime made a Word copy: the nested fraction at least 1320, others 880, no raw LaTeX left. SVG
+  drawing and the JSON repair worked.
+- The replaced 2026.12.10.1 app was deleted.
+- `dist/NoteCraft_Mac_NoUPSC_2026.12.12.1.zip` (692 MB) was kept for the team folder. Not published: other Macs
+  and Windows don't get 2026.12.12.1 until it is put there. Windows needs its own build on the Windows PC.
+- Gates `before_install_20261212_1` → `after_install_20261212_2`:
+  - compare said STOP for `note_studio.db-wal` / `-shm` "gone". These are SQLite's temporary files: the
+    before-snapshot caught a WAL left from the old app's last session, which the new app merged into
+    `note_studio.db`.
+  - Checked: every table has the same row count as the backup, integrity is ok, and a full `.dump` differs only
+    in `update_checked` and `whats_new_state`. Nothing was lost.
+  - The sheets token was refreshed. Drift: the known STOP (the originals are not on this Mac), changed 0.
+
 ## Solved answer notebooks in NoteCraft 2026.12.10.1 — 10 December 2026
 
 - Question numbers print centred in black. Per-question marks are omitted from the notebook and retained for the run checks. A blank ruled line separates answers and sub-parts. Hindi copies use numbers such as `1(i)`, start directly with the answer, and place the Devanagari headline on the rule.

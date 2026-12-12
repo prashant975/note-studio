@@ -31,9 +31,10 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..typeset.ai import AIError
 from . import model
 
-MAX_QUESTIONS = 10            # a batch: at most this many questions ...
+MAX_QUESTIONS = 10           # a batch: at most this many questions ...
 MAX_MARKS = 40                # ... or this many marks
 PARALLEL = 3                  # batches asked at the same time
 SUBTITLES = {"english": "Solved Answer Copy", "hindi": "हल सहित उत्तर पुस्तिका", "sanskrit": "हल सहित उत्तर पुस्तिका"}
@@ -632,15 +633,32 @@ class _Request:
         return self.session.json(kind, self.models, self.system, parts, schema())
 
 
+def _asked(request: _Request, kind: str, group: list[dict]) -> tuple[dict, list[dict]]:
+    """(entries, doubts) for ``group`` from one call. When PW AI's answer comes back cut off or not
+    readable (a long batch of worked maths), the group is asked again in two halves, down to one
+    question a call, so one long batch never stops the whole copy. A spent budget or a refused
+    sign-in is never retried."""
+    try:
+        found = request.ask(kind, group)
+    except AIError as exc:
+        if exc.code in ("budget", "sign_in") or len(group) < 2:
+            raise
+        half = (len(group) + 1) // 2
+        entries, doubts = _asked(request, kind, group[:half])
+        more, more_doubts = _asked(request, kind, group[half:])
+        return {**entries, **more}, doubts + more_doubts
+    return _matched(found, group, language_of(request.paper))
+
+
 def _answer_batch(request: _Request, batch: _Batch) -> dict:
-    """One batch: one call, one more for any question left out; saved, then returned."""
-    language = language_of(request.paper)
+    """One batch: one call (split in halves when its answer is cut off), one more for any question
+    left out; saved, then returned."""
     section = str(batch.group[0].get("section") or "")
     kind = f"answers {section}".strip()
-    entries, doubts = _matched(request.ask(kind, batch.group), batch.group, language)
+    entries, doubts = _asked(request, kind, batch.group)
     missing = [q for q in batch.group if number_key(q["number"]) not in entries]
     if missing:
-        more, more_doubts = _matched(request.ask(kind, missing), missing, language)
+        more, more_doubts = _asked(request, kind, missing)
         entries.update(more)
         doubts += more_doubts
         missing = [q for q in batch.group if number_key(q["number"]) not in entries]

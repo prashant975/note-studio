@@ -162,16 +162,24 @@ _TEX_DELIMITED = re.compile(r"\\\((.+?)\\\)|\\\[(.+?)\\\]|(?<!\\)\$\$(.+?)(?<!\\
                             r"(?<![\\$])\$(?![\s$])([^$\n]+?)(?<!\\)\$(?![\d$])", re.S)
 _TEX_GROUP = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
 _TEX_ARG = rf"(?:{_TEX_GROUP}|\\[A-Za-z]+|[A-Za-z0-9])"
-_BARE_TEX = re.compile(rf"\\[dt]?frac\s*{_TEX_ARG}\s*{_TEX_ARG}|"
-                       rf"\\lim(?![A-Za-z])(?:\s*\\(?:no)?limits)?\s*_\s*{_TEX_ARG}")
 _BARE_TEX_TEXT = re.compile(rf"\\text\s*({_TEX_GROUP})")
+# LaTeX written without its tags (the user, 12 Dec 2026: "∴ K = \frac{…}{…} \quad \left(\text{or } …
+# \right)" printed as raw text): the whole stretch of maths round the commands becomes one equation.
+_BARE_TOKEN = re.compile(rf"(\\[A-Za-z]+|\\[^A-Za-z\s])|({_TEX_GROUP})|([^\W\d_]{{2,}})|(\s+)|(.)", re.S)
+_MATH_WORDS = {"sin", "cos", "tan", "cot", "sec", "cosec", "csc", "log", "ln", "exp", "lim", "max", "min"}
+_MATH_CHARS = set("0123456789=+-−*/^_<>≤≥≠≈≡∝×÷·∙().[]|,;:'′″!%°∞∴∵→⇒←⇐↔⇔⇌±∓√∑∏∫∂∇∆Δ∈∉⊂⊆∪∩∠⊥∥≅∼…⋯"
+                  "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓᵢⱼₖₗₘₙₚₛₜ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
+_SPAN_LEAD = re.compile(r"^(?:\s*(?:\((?:[ivx]{1,4}|[a-z]|\d{1,2})\)|\d{1,2}\.(?=\s))\s*)+")
 _FRACTIONS = {"½": (1, 2), "⅓": (1, 3), "⅔": (2, 3), "¼": (1, 4), "¾": (3, 4), "⅕": (1, 5),
               "⅖": (2, 5), "⅗": (3, 5), "⅘": (4, 5), "⅙": (1, 6), "⅚": (5, 6), "⅛": (1, 8),
               "⅜": (3, 8), "⅝": (5, 8), "⅞": (7, 8)}
 _MATH_BASE = r"(?:\d+(?:\.\d+)?|[A-Za-z])"
-_MATH_EXP = r"(?:\^(?:\{[-−+]?\w+\}|[-−+]?\d+|[A-Za-z])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)"
-_SLASH_FRACTION = re.compile(rf"(?<![\w./^])({_MATH_BASE}{_MATH_EXP}?)\s*[/⁄]\s*"
-                             rf"({_MATH_BASE}{_MATH_EXP}?)(?![\w/^]|\.\d|\s*[/⁄])")
+# A power: ^2, ^{-1}, ^(−1), x², or a sign-and-digits superscript.
+_MATH_EXP = r"(?:\^(?:\{[-−+]?\w+\}|\([-−+]?[\w.]+\)|[-−+]?\d+|[A-Za-z])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)"
+# A bracketed operand of a slash fraction, "(a + b)/2", "1/(ωCR)"; never a part label such as "(i)".
+_MATH_GROUP = r"\((?!(?:[ivx]{1,4}|[a-z])\))[^()\n]{1,40}\)"
+_SLASH_FRACTION = re.compile(rf"(?<![\w./^)])({_MATH_GROUP}|{_MATH_BASE}{_MATH_EXP}?)\s*[/⁄]\s*"
+                             rf"({_MATH_GROUP}|{_MATH_BASE}{_MATH_EXP}?)(?![\w/^(]|\.\d|\s*[/⁄])")
 _POWER = re.compile(rf"(?<![\w.^])({_MATH_BASE}|[A-Za-z]{{2,4}})({_MATH_EXP})(?![\w^])")
 _ELEMENT = re.compile(r"[A-Z][a-z]?")
 _CHARGE_END = re.compile(r"[+−-](?!\w)")
@@ -230,18 +238,15 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
         index, latex = next((i, value) for i, value in enumerate(match.groups()) if value is not None)
         return tag(latex, "BLOCK" if index in (1, 2) else "INLINE")
 
-    def bare(match):
-        latex = match[0]
-        if latex.startswith(r"\lim"):
-            return tag(latex)
-        # Word's parser reads the two operands directly after the command.
-        operands = re.findall(_TEX_ARG, re.sub(r"^\\[dt]?frac\s*", "", latex))
-        return tag(r"\frac" + "".join(arg if arg.startswith("{") else "{" + arg + "}" for arg in operands))
-
     def power(base, exponent):
-        return f"{base}^{{{exponent.lstrip('^').strip('{}').translate(_EXPONENT)}}}"
+        inner = exponent.lstrip("^")
+        if inner[:1] in "{(" and inner[-1:] in "})":
+            inner = inner[1:-1]
+        return f"{base}^{{{inner.translate(_EXPONENT)}}}"
 
     def term(source):
+        if source.startswith("(") and source.endswith(")"):
+            return source[1:-1].strip()     # the bracket of "(a + b)/2" is the fraction's bar
         matched = _POWER.fullmatch(source)
         return power(*matched.groups()) if matched else source
 
@@ -264,7 +269,7 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
         return words
 
     text = _outside_tags(text, lambda piece: _TEX_DELIMITED.sub(delimited, piece))
-    text = _outside_tags(text, lambda piece: _BARE_TEX.sub(bare, piece))
+    text = _outside_tags(text, lambda piece: bare_latex(piece, tag))
     text = _outside_tags(text, lambda piece: _BARE_TEX_TEXT.sub(tex_text, piece))
     if plain_math:
         text = _outside_tags(text, lambda piece: _SLASH_FRACTION.sub(fraction, piece))
@@ -272,6 +277,85 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
         text = _outside_tags(text, lambda piece: re.sub(f"[{''.join(_FRACTIONS)}]",
                              lambda m: tag(r"\frac{%d}{%d}" % _FRACTIONS[m[0]]), piece))
     return text
+
+
+def _mathy(token: re.Match) -> bool:
+    command, group, word, space, char = token.groups()
+    if command or group or space:
+        return True
+    if word:
+        return word.lower() in _MATH_WORDS
+    return char in _MATH_CHARS or char.isalpha()            # a digit, an operator, one letter (x, ω)
+
+
+_WORD_WRAPS = {r"\text", r"\textrm", r"\textbf", r"\textit", r"\mathrm", r"\mbox"}
+
+
+def _command(token: re.Match) -> bool:
+    """A maths command (\\frac, \\Delta, \\,): not a stray "\\n" before a word ("\\nThe"), and not
+    \\text{…} alone (its words are text)."""
+    command = token.group(1) or ""
+    if not command or command in _WORD_WRAPS:
+        return False
+    return not command[1:2].isalpha() or re.fullmatch(r"\\[A-Za-z][a-z]*", command) is not None
+
+
+def _trim_span(span: str) -> tuple[int, int]:
+    """(cut from the start, cut from the end) so a stretch of maths keeps no part label, step number,
+    edge punctuation or bracket that belongs to the sentence round it."""
+    start, end = 0, len(span)
+    while True:
+        before = (start, end)
+        while start < end and (span[start].isspace() or span[start] in ",;:."):
+            start += 1
+        lead = _SPAN_LEAD.match(span, start, end)
+        if lead and lead.end() > start:
+            start = lead.end()
+        while end > start and (span[end - 1].isspace() or span[end - 1] in ",;:."):
+            end -= 1
+        piece = span[start:end]
+        for opening, closing in (("(", ")"), ("[", "]")):
+            if piece.endswith(closing) and piece.count(closing) > piece.count(opening):
+                end -= 1
+            elif piece.startswith(opening) and piece.count(opening) > piece.count(closing):
+                start += 1
+        if (start, end) == before:
+            return start, len(span) - end
+
+
+def bare_latex(text: str, tag) -> str:
+    """Each stretch of LaTeX written without its tags as one maths tag: the commands with the maths
+    round them (numbers, single letters, operators, brackets, sin/log …), never the sentence's
+    words; a part label "(a)" or a step number before it stays text."""
+    if "\\" not in text:
+        return text
+    tokens = list(_BARE_TOKEN.finditer(text))
+    mathy = [_mathy(t) for t in tokens]
+    for k, token in enumerate(tokens):              # \text{ (or } is words: it ends the maths before it
+        if token.group(1) in _WORD_WRAPS:
+            n = k + 1
+            while n < len(tokens) and tokens[n].group(4):
+                n += 1
+            if n < len(tokens) and tokens[n].group(2) and re.search(r"[^\W\d_]{2,}", tokens[n].group(2)):
+                mathy[k:n + 1] = [False] * (n + 1 - k)
+    out, pos, i = [], 0, 0
+    while i < len(tokens):
+        if not mathy[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(tokens) and mathy[j]:
+            j += 1
+        if any(_command(t) for t in tokens[i:j]):
+            start, end = tokens[i].start(), tokens[j - 1].end()
+            cut_start, cut_end = _trim_span(text[start:end])
+            start, end = start + cut_start, end - cut_end
+            if start < end and any(_command(t) for t in _BARE_TOKEN.finditer(text[start:end])):
+                out.extend((text[pos:start], tag(text[start:end])))
+                pos = end
+        i = j
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def _outside_tags(text, edit):

@@ -27,6 +27,12 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-12-answer-copy-fixes", title="Answer copies: whole fractions, cleaner diagrams", steps=[
+        dict(title="Fractions and diagrams print whole", href="/new", icon="file-text",
+             text="Tall fractions and formulas get as many ruled lines as they need in the Word file, so their bottoms are no longer cut off. Large diagrams are no longer cut at the top, and maths typed without equation marks becomes a real equation."),
+        dict(title="Cleaner drawn diagrams", href="/new", icon="check",
+             text="Chemical structures, circuits, graphs, geometry and ray diagrams are drawn as clean line drawings with typed labels, so atoms and labels are never doubled. A long maths paper no longer stops part way: a long set of answers is written in smaller parts."),
+    ]),
     dict(id="2026-12-10-answer-notebook", title="Solved answer notebook formatting", steps=[
         dict(title="Question numbers and ruled spacing", href="/new", icon="file-text",
              text="Question numbers appear centred in black. One ruled line separates answers and sub-parts. Hindi copies show numbers like 1(i) and start directly with the answer."),
