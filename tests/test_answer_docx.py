@@ -401,15 +401,21 @@ def test_the_copy_google_prints_keeps_every_line_on_its_rule(tmp_path):
         assert anchor.find("wp:positionV", NS).get("relativeFrom") == "paragraph"
         assert anchor.find("wp:wrapNone", NS) is not None
         holder = anchor.getparent().getparent().getparent()
-        assert holder.tag == qn("w:p") and not "".join(t.text or "" for t in holder.iter(qn("w:t"))).strip()
-    index = next(i for i, p in enumerate(doc.paragraphs) if p.text.startswith("So "))
-    text, fraction, continuation = doc.paragraphs[index:index + 3]
-    assert "∠ OTP = 90°" in text.text and fraction._p.xpath(".//wp:anchor")
-    assert continuation.text.strip() == "is rational."
-    runs = text.runs                         # a line of Cambria Math alone prints lower: Calibri leads it
-    maths = [i for i, r in enumerate(runs) if r.font.name == "Cambria Math"]
-    assert maths and all(runs[i - 1].text.endswith("​") or runs[i - 1].font.name == "Cambria Math"
-                         for i in maths)
+        assert holder.tag == qn("w:p")
+        if "".join(t.text or "" for t in holder.iter(qn("w:t"))).strip("​\t "):
+            assert holder.xpath("w:pPr/w:tabs")                  # a formula inside a line: at its tab stop
+    # the fraction stays in its sentence (the user, 14 Dec 2026: lines that held only "." or ",")
+    line = next(p for p in doc.paragraphs if p.text.lstrip("​").startswith("So "))
+    assert "∠ OTP = 90°" in line.text and line.text.rstrip().endswith("is rational.")
+    assert len(line._p.xpath(".//wp:anchor")) == 1 and line.text.count("\t") == 2
+    stops = [stop.position.pt for stop in line.paragraph_format.tab_stops]
+    offset = int(line._p.xpath(".//wp:anchor/wp:positionH/wp:posOffset")[0].text) / 12700
+    assert stops[0] == pytest.approx(offset, abs=0.05)              # the picture floats at its stop
+    runs = line.runs                         # a line of Cambria Math alone prints lower: Calibri leads it
+    assert runs[0].text == "​" and runs[0].font.name is None
+    maths = [r.text for r in runs if r.font.name == "Cambria Math"]
+    assert maths and not any(re.search(r"[A-Za-z0-9]", text) for text in maths)   # only what Calibri lacks
+    assert not [p for p in doc.paragraphs if p.text.strip("​\t ") in {".", ",", ":", ";"}]
     table = next(t for t in doc.tables if t.rows[0].cells[0].text == "x")
     first, second =(row.cells[0].paragraphs[0].paragraph_format.line_spacing.twips for row in table.rows)
     assert (first, second) == (433 - 30, 433 - 15)                                # its border lines
@@ -625,9 +631,117 @@ def test_one_blank_rule_between_subpart_explanations(tmp_path):
                           {"type": "subhead", "text": "(ii) Second:"},
                           {"type": "text", "text": "More working"}]
     _, _, doc = _build(tmp_path, copy)
-    assert _find(doc, "(i) First").paragraph_format.space_before.pt == 0
     assert _find(doc, "(ii) Two").paragraph_format.space_before.pt == 22
     assert _find(doc, "(ii) Second").paragraph_format.space_before.pt == 22
+    # an answer of two lines or more has a blank rule after it (the user, 14 Dec 2026); one line does not
+    assert _find(doc, "(i) First").paragraph_format.space_before.pt == 22
+    question["ans"] = ["(i) One"]
+    _, _, doc = _build(tmp_path, copy)
+    assert _find(doc, "(i) First").paragraph_format.space_before.pt == 0
+    question["blocks"].insert(0, {"type": "or"})
+    question["ans"] = ["(i) One", "(ii) Two"]
+    _, _, doc = _build(tmp_path, copy)
+    assert _find(doc, "— OR —").paragraph_format.keep_with_next          # never alone at a page's end
+
+
+MATRIX_PRODUCT = (r"AB = \begin{bmatrix} 1 & -1 & 0 \\ 2 & 3 & 4 \\ 0 & 1 & 2 \end{bmatrix}"
+                  r"\begin{bmatrix} 2 & 2 & -4 \\ -4 & 2 & -4 \\ 2 & -1 & 5 \end{bmatrix} = "
+                  r"\begin{bmatrix} 2 + 4 + 0 & 2 - 2 + 0 & -4 + 4 + 0 \\ 4 - 12 + 8 & 4 + 6 - 4 & -8 - 12 + 20 \\"
+                  r" 0 - 4 + 4 & 0 + 2 - 2 & 0 - 4 + 10 \end{bmatrix} = "
+                  r"\begin{bmatrix} 6 & 0 & 0 \\ 0 & 6 & 0 \\ 0 & 0 & 6 \end{bmatrix} = 6I")
+DETERMINANT = r"\Delta = \begin{vmatrix} b-c & c-a & a-b \\ c-a & a-b & b-c \\ a-b & b-c & c-a \end{vmatrix} = 0"
+
+
+def test_matrices_and_determinants_print_as_grids(tmp_path):
+    """The user, 14 Dec 2026: Q.2's determinant and Q.7's matrices printed as "b−c & c−a \\ …"."""
+    omath, _ = docx_writer.build_omath(DETERMINANT, size=12, color=NAVY)
+    grid = omath.find(".//m:m", NS)
+    assert grid is not None and len(grid.findall("m:mr", NS)) == 3
+    assert all(len(row.findall("m:e", NS)) == 3 for row in grid.findall("m:mr", NS))
+    assert omath.find(".//m:dPr/m:begChr", NS).get(qn("m:val")) == "|"
+    omath, _ = docx_writer.build_omath(r"A^T = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}^T", size=12, color=NAVY)
+    assert omath.xpath(".//m:sSup[.//m:m]", namespaces=NS)
+    assert docx_writer.maths_as_text(r"\begin{bmatrix} 2 & 3 \\ 1 & 2 \end{bmatrix}") == "[2, 3; 1, 2]"
+    assert docx_writer.maths_as_text(r"x \in \mathbb{R}") == "x ∈ ℝ"
+    from note_studio.typeset import formulas
+    made = formulas.render(DETERMINANT, 12, display=True)
+    assert made.height > 3 * 12 and made.width > 100                   # three rows, drawn as a grid
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    blocks = copy["sections"][1]["questions"][0]["blocks"]
+    blocks += [{"type": "equation", "text": f"[[MATH_BLOCK: {DETERMINANT}]]"}]
+    _, _, doc = _build(tmp_path, copy)
+    assert doc.element.body.xpath(".//m:oMathPara//m:m")
+    _, _, google = _build(tmp_path, copy, printer="google")
+    assert not [p for p in google.paragraphs if "&" in p.text or "\\\\" in p.text]
+
+
+def test_a_formula_wider_than_the_line_is_cut_at_its_equals_signs(tmp_path):
+    """The user, 14 Dec 2026: Q.7's step 4 ran off the page (Google never wraps an equation)."""
+    assert docx_writer.split_at_relations(r"A = \left(\frac{a=b}{2}\right) \Rightarrow x \leq 3") == [
+        "A ", r"= \left(\frac{a=b}{2}\right) ", r"\Rightarrow x ", r"\leq 3"]
+    assert docx_writer.split_at_relations(MATRIX_PRODUCT)[0] == "AB "
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [{"type": "equation", "text": f"[[MATH_BLOCK: {MATRIX_PRODUCT}]]"}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    body = google.element.body
+    room = docx_writer.TEXT_WIDTH * 635                                  # twips to EMU
+    held = [p for p in body.iter(qn("w:p")) if p.xpath(".//wp:docPr[@name='formula']")]
+    assert len(held) >= 2
+    for paragraph in held:
+        indent = paragraph.find("w:pPr/w:ind", NS)
+        left = int(indent.get(qn("w:left")) or 0) * 635 if indent is not None else 0
+        for anchor in paragraph.xpath(".//wp:anchor"):
+            x = int(anchor.find("wp:positionH/wp:posOffset", NS).text)
+            assert x + int(anchor.find("wp:extent", NS).get("cx")) <= room + left + 1
+
+
+def test_a_whole_line_formula_sits_on_a_rule():
+    """The user, 14 Dec 2026: a ruled line ran through the middle of each formula. Its baseline sits
+    on a rule; the rule passes between a fraction's bar and its denominator."""
+    rule = docx_writer.LINE_PT - docx_writer.RULE_LIFT_PT["google"]
+    assert docx_writer.display_slot(14.0, 10.0, 4.0) == (1, rule - docx_writer.GOOGLE_SITS)
+    for height, ascent in ((25.2, 16.49), (44.0, 22.0), (70.0, 40.0), (40.0, 33.0)):
+        lines, base = docx_writer.display_slot(height, ascent, height - ascent)
+        on = (base - rule + docx_writer.DISPLAY_SITS_PT) / docx_writer.LINE_PT
+        assert on == pytest.approx(round(on), abs=1e-6)                 # on one of its rules
+        assert base - ascent >= -docx_writer.DISPLAY_REACH_PT[0]
+        assert base + height - ascent <= lines * docx_writer.LINE_PT + docx_writer.DISPLAY_REACH_PT[1]
+
+
+def test_vectors_and_hats_are_drawn_over_their_letter_in_the_google_copy(tmp_path):
+    """The user, 14 Dec 2026: Google drew → and ^ beside the letter, over the space after it."""
+    writer = docx_writer._Writer
+    assert writer.picture_maths(model.Run(r"\vec{a} \cdot \hat{k}", math="inline"))
+    assert writer.picture_maths(model.Run("k̂ and x̄"))
+    assert not writer.picture_maths(model.Run("naïve î"))                # letters Calibri has
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [
+        {"type": "text", "text": "Here [[MATH_INLINE: \\vec{r} = 2\\hat{i} - \\hat{k}]] and the mean x̄ of the data."}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    line = next(p for p in google.paragraphs if p.text.lstrip("​").startswith("Here"))
+    assert len(line._p.xpath(".//wp:anchor")) == 2
+    assert "⃗" not in line.text and "̄" not in line.text and "of the data." in line.text
+
+
+def test_a_table_column_is_as_wide_as_its_longest_word():
+    """The user, 14 Dec 2026: the header "Total" broke as "Tota/l"."""
+    rows = [["Class interval of the marks", "f", "Total"], ["0 - 10 marks in the test of the year", "5", "5"]]
+    widths = docx_writer.column_widths(rows, 6000, header=True)
+    assert sum(widths) == 6000
+    need = docx_writer.text_width.width("Total", docx_writer.TABLE_SIZE, bold=True) * 20 + 2 * docx_writer.CELL_MARGIN
+    assert widths[2] >= need
+
+
+def test_google_text_keeps_calibri_and_takes_cambria_math_only_for_what_calibri_lacks(tmp_path):
+    """The user, 14 Dec 2026: three maths styles and mixed fonts in one line (Google prints a sign
+    its Calibri lacks in Arial or a Japanese font)."""
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [
+        {"type": "text", "text": "Since [[MATH_INLINE: x \\neq -2]], the value is 5 − 3 = 2."}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    line = next(p for p in google.paragraphs if p.text.lstrip("​").startswith("Since"))
+    cambria = "".join(r.text for r in line.runs if r.font.name == "Cambria Math")
+    assert set(cambria) <= {"≠", "−", " "} and "≠" in cambria and "−" in cambria
 
 
 def test_maths_that_reaches_far_below_its_line_gets_more_lines_and_is_never_cut(tmp_path):

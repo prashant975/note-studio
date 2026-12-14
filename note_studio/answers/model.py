@@ -157,7 +157,12 @@ class Run:
     math: str = ""              # "" | "inline" | "block": text is LaTeX for equation_kit
 
 
-_MATH = re.compile(r"\[\[MATH_(INLINE|BLOCK)\s*:\s*(.*?)\]\]", re.S)
+# The tag ends at the last "]]" of a run of brackets: maths that ends in "]" (an interval
+# "[0, \frac{3}{2}]", "\right]") keeps its bracket (the user, 14 Dec 2026: "x ∈ [0, 3/2" then "], |x| = x").
+_MATH = re.compile(r"\[\[MATH_(INLINE|BLOCK)\s*:\s*(.*?)\]\](?!\])", re.S)
+# Invisible maths characters (function application, invisible times, separator, plus) and the BOM:
+# Google prints them as a box ("y − y₁ = m▯(x − x₁)").
+_INVISIBLE = re.compile("[⁡-⁤﻿]")
 _TEX_DELIMITED = re.compile(r"\\\((.+?)\\\)|\\\[(.+?)\\\]|(?<!\\)\$\$(.+?)(?<!\\)\$\$|"
                             r"(?<![\\$])\$(?![\s$])([^$\n]+?)(?<!\\)\$(?![\d$])", re.S)
 _TEX_GROUP = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
@@ -166,7 +171,9 @@ _BARE_TEX_TEXT = re.compile(rf"\\text\s*({_TEX_GROUP})")
 # LaTeX written without its tags (the user, 12 Dec 2026: "∴ K = \frac{…}{…} \quad \left(\text{or } …
 # \right)" printed as raw text): the whole stretch of maths round the commands becomes one equation.
 _BARE_TOKEN = re.compile(rf"(\\[A-Za-z]+|\\[^A-Za-z\s])|({_TEX_GROUP})|([^\W\d_]{{2,}})|(\s+)|(.)", re.S)
-_MATH_WORDS = {"sin", "cos", "tan", "cot", "sec", "cosec", "csc", "log", "ln", "exp", "lim", "max", "min"}
+_MATH_WORDS = {"sin", "cos", "tan", "cot", "sec", "cosec", "csc", "log", "ln", "exp", "lim", "max", "min",
+               "dx", "dy", "dz", "dt", "du", "dv", "dr", "ds", "dθ"}      # "d^2y/dx^2" is one stretch
+_ENV_BEGIN = re.compile(r"\\begin\s*\{([A-Za-z]+\*?)\}")
 _MATH_CHARS = set("0123456789=+-−*/^_<>≤≥≠≈≡∝×÷·∙().[]|,;:'′″!%°∞∴∵→⇒←⇐↔⇔⇌±∓√∑∏∫∂∇∆Δ∈∉⊂⊆∪∩∠⊥∥≅∼…⋯"
                   "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓᵢⱼₖₗₘₙₚₛₜ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
 _SPAN_LEAD = re.compile(r"^(?:\s*(?:\((?:[ivx]{1,4}|[a-z]|\d{1,2})\)|\d{1,2}\.(?=\s))\s*)+")
@@ -186,8 +193,11 @@ _CHARGE_END = re.compile(r"[+−-](?!\w)")
 _EXPONENT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺−", "0123456789-+-")
 _SIGNS = "+-" + MINUS
 # A script: braces, or digits with an optional trailing sign (superscripts only), a lone sign, one letter.
+# The signs are escaped: "[+-−]" is a range from + to − that holds every letter and digit, so "d^2y"
+# read as d to the power "2y" (the user, 14 Dec 2026: "x d²ʸ/dx²").
+_SIGN_SET = "[" + re.escape(_SIGNS) + "]"
 _SUB = re.compile(r"_(?:\{([^{}]*)\}|(\d+)|([A-Za-z]))")
-_SUP = re.compile(r"\^(?:\{([^{}]*)\}|(\d+[" + _SIGNS + r"]?)|([" + _SIGNS + r"])|([A-Za-z]))")
+_SUP = re.compile(r"\^(?:\{([^{}]*)\}|(\d+" + _SIGN_SET + r"?)|(" + _SIGN_SET + r")|([A-Za-z]))")
 _BLANK = re.compile(r"_{2,}")
 
 
@@ -253,6 +263,8 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
     def fraction(match):
         if match.string[:match.start()].rstrip().endswith(("/", "⁄")):
             return match[0]                 # a date or a chain of divisions
+        if _in_script(match.string, match.start()):
+            return match[0]                 # "(4 - x)^{1/3}": the power stays whole, a superscript "1/3"
         return tag(rf"\frac{{{term(match[1])}}}{{{term(match[2])}}}")
 
     def exponent(match):
@@ -279,6 +291,21 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
     return text
 
 
+def _in_script(text: str, pos: int) -> bool:
+    """Is ``pos`` inside a "^{…}" or "_{…}" that is still open there? (the user, 14 Dec 2026:
+    "7 + (4 − x)^{1/3}" printed "(4 − x){", a fraction 1/3, then "}")."""
+    depth = 0
+    for index in range(pos - 1, -1, -1):
+        char = text[index]
+        if char == "}":
+            depth += 1
+        elif char == "{":
+            if depth == 0:
+                return index > 0 and text[index - 1] in "^_"
+            depth -= 1
+    return False
+
+
 def _mathy(token: re.Match) -> bool:
     command, group, word, space, char = token.groups()
     if command or group or space:
@@ -300,6 +327,9 @@ def _command(token: re.Match) -> bool:
     return not command[1:2].isalpha() or re.fullmatch(r"\\[A-Za-z][a-z]*", command) is not None
 
 
+_SIZED_OPENING = re.compile(r"\\(?:left|[bB]igg?l?)\s*[(\[]$")
+
+
 def _trim_span(span: str) -> tuple[int, int]:
     """(cut from the start, cut from the end) so a stretch of maths keeps no part label, step number,
     edge punctuation or bracket that belongs to the sentence round it."""
@@ -308,12 +338,18 @@ def _trim_span(span: str) -> tuple[int, int]:
         before = (start, end)
         while start < end and (span[start].isspace() or span[start] in ",;:."):
             start += 1
-        lead = _SPAN_LEAD.match(span, start, end)
-        if lead and lead.end() > start:
-            start = lead.end()
+        lead = _SPAN_LEAD.match(span[start:end])         # "^" holds only at a string's real start
+        if lead and lead.end() > 0:
+            start += lead.end()
         while end > start and (span[end - 1].isspace() or span[end - 1] in ",;:."):
             end -= 1
         piece = span[start:end]
+        if piece[:1] in (")", "]"):         # the end of a part label "(iii)" the maths began at
+            start += 1                      # (the user, 14 Dec 2026: "(iii" on one line, ")16/37" below)
+            continue
+        if piece[-1:] in ("(", "[") and not _SIZED_OPENING.search(piece):
+            end -= 1                        # a bracket opened just before the sentence goes on
+            continue
         for opening, closing in (("(", ")"), ("[", "]")):
             if piece.endswith(closing) and piece.count(closing) > piece.count(opening):
                 end -= 1
@@ -338,6 +374,10 @@ def bare_latex(text: str, tag) -> str:
                 n += 1
             if n < len(tokens) and tokens[n].group(2) and re.search(r"[^\W\d_]{2,}", tokens[n].group(2)):
                 mathy[k:n + 1] = [False] * (n + 1 - k)
+    for begin, end in _environments(text):          # a matrix or cases, its "&" and words included
+        for k, token in enumerate(tokens):
+            if begin <= token.start() < end:
+                mathy[k] = True
     out, pos, i = [], 0, 0
     while i < len(tokens):
         if not mathy[i]:
@@ -358,6 +398,25 @@ def bare_latex(text: str, tag) -> str:
     return "".join(out)
 
 
+def _environments(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each \\begin{…} … \\end{…} (the user, 14 Dec 2026: a matrix in an answer line
+    printed as "1/6 2" then "& 2 & −4 \\ …")."""
+    spans, pos = [], 0
+    while (found := _ENV_BEGIN.search(text, pos)) is not None:
+        pattern = re.compile(r"\\(begin|end)\s*\{" + re.escape(found[1]) + r"\}")
+        depth, end = 1, None
+        for edge in pattern.finditer(text, found.end()):
+            depth += 1 if edge[1] == "begin" else -1
+            if depth == 0:
+                end = edge.end()
+                break
+        if end is None:
+            break
+        spans.append((found.start(), end))
+        pos = end
+    return spans
+
+
 def _outside_tags(text, edit):
     pieces, pos = [], 0
     for known in _MATH.finditer(text):
@@ -372,7 +431,7 @@ def runs(text: str, bold: bool = False, *, plain_math: bool = False) -> list[Run
     runs of the same look are merged."""
     out: list[Run] = []
     pos = 0
-    text = math_markup(str(text or ""), plain_math=plain_math)
+    text = math_markup(_INVISIBLE.sub("", str(text or "")), plain_math=plain_math)
     emphasised = False
     for found in _MATH.finditer(text):
         before = text[pos:found.start()]

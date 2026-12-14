@@ -27,6 +27,12 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-14-answer-copy-maths", title="Answer copies: matrices and neater maths", steps=[
+        dict(title="Matrices, determinants and long formulas", href="/new", icon="file-text",
+             text="Matrices and determinants print as grids with their brackets or bars, in the Word file and the PDF. A formula too wide for the page continues on the next line at its = signs, so nothing runs off the page."),
+        dict(title="Maths sits in the sentence, on the line", href="/new", icon="check",
+             text="In the PDF, fractions stay inside their sentence, the ruled lines no longer cross formulas, and vector arrows and hats sit over their letter. Table headings such as Total no longer break in the middle, and — OR — stays with the question after it."),
+    ]),
     dict(id="2026-12-12-answer-copy-fixes", title="Answer copies: whole fractions, cleaner diagrams", steps=[
         dict(title="Fractions and diagrams print whole", href="/new", icon="file-text",
              text="Tall fractions and formulas get as many ruled lines as they need in the Word file, so their bottoms are no longer cut off. Large diagrams are no longer cut at the top, and maths typed without equation marks becomes a real equation."),

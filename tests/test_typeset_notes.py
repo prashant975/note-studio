@@ -194,7 +194,11 @@ def test_formulas_get_texs_spacing(latex, spaced):
 def test_a_formula_mathtext_cannot_draw_is_refused():
     assert formulas.render(r"\vec{r} = x\hat{i}", 10.91).width > 10
     with pytest.raises(formulas.FormulaError):
-        formulas.render(r"\begin{matrix} a \end{matrix}", 10.91)
+        formulas.render(r"\begin{tikzcd} a \end{tikzcd}", 10.91)
+    # matrices, determinants and cases are drawn as grids (the user, 14 Dec 2026: answer copies
+    # printed "b−c & c−a \\ …"); before, they were refused and printed as text
+    made = formulas.render(r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}", 10.91)
+    assert made.height > 2 * 10.91 and made.width > 20
 
 
 # ------------------------------------------------------------- drawing

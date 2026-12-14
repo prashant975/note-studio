@@ -43,7 +43,9 @@ GUIDES = {
             "else a labelled box is left for the team. You get two downloads, the Word file and its PDF, and the run "
             "page lists what the checks found. Every page carries the PW logo and a faded PW watermark, the writing "
             "follows the ruled lines and question numbers appear centred without marks. Word equations are editable, "
-            "including fractions, limits and powers. A solutions file works on its own too. Add the question "
+            "including fractions, limits and powers. Matrices and determinants print as grids, a formula too wide "
+            "for the line continues on the next line at its = signs, and vector arrows sit over their letter. "
+            "A solutions file works on its own too. Add the question "
             "paper as well to have the options checked. Other categories can offer it from Settings → Categories.",
             "UPSC notes: paste the class recording link and, if there is one, add the slides. "
             "If Drive's transcript cannot be read, paste its full text under More options to skip audio extraction.",

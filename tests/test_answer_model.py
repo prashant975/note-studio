@@ -104,3 +104,16 @@ def test_plain_maths_in_answer_lines_reads_bracketed_fractions_and_powers():
     assert [r.math for r in model.runs("OR: 1/f = 1/v − 1/u", plain_math=True)] == ["", "inline", "", "inline", "",
                                                                                   "inline"]
     assert model.runs("(i)/(ii) and 12/05/2024", plain_math=True) == [model.Run("(i)/(ii) and 12/05/2024")]
+
+
+def test_maths_markup_from_the_cisce_copy_keeps_labels_scripts_and_brackets():
+    """The user, 14 Dec 2026 (CISCE Class 12 Mathematics): "(iii" then ")16/37", "(4 − x){" 1/3 "}",
+    "d²ʸ", an interval without its "]", and a box for an invisible maths character."""
+    looks = lambda text: [(r.text, r.script, r.math) for r in model.runs(text, plain_math=True)]  # noqa: E731
+    assert looks(r"(iii) \frac{16}{37}") == [("(iii) ", "", ""), (r"\frac{16}{37}", "", "inline")]
+    assert looks(r"(ii) (b) \frac{1}{2}")[0] == ("(ii) (b) ", "", "")
+    assert looks(r"f^{-1}(x) = 7 + (4 - x)^{1/3}")[-2:] == [("(x) = 7 + (4 - x)", "", ""), ("1/3", "sup", "")]
+    assert looks(r"so d^2y")[-2:] == [("2", "sup", ""), ("y", "", "")]
+    assert looks(r"[[MATH_INLINE: x \in [0, \frac{3}{2}]]], so") == [
+        (r"x \in [0, \frac{3}{2}]", "", "inline"), (", so", "", "")]
+    assert "".join(r.text for r in model.runs("y = m⁡(x - x_1)")) == "y = m(x - x1)"

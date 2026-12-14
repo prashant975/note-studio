@@ -1,5 +1,95 @@
 # Note Studio — Handoff (newest first)
 
+## Answer copy: 16 print issues from a CISCE Class 12 Maths copy fixed; Mac 2026.12.14.1 built and installed — 14 December 2026
+
+The user sent a generated PDF (CISCE Class 12 Mathematics 1226-860, 28 pages) and 3 screenshots: "see what are
+the issue is commimng and list it down", then "yes fix all of them". That run was made on the Windows PC, so it
+was checked with a test copy modelled on that paper. The test copy was printed the app's way: a temporary Google
+Doc in prashant.kumar15@pw.live, exported, then deleted. Then the user said "build and install", "and push".
+
+What was wrong, and what changed:
+- **Matrices and determinants printed as "b−c & c−a \ …"** (Q.2, Q.7, Q.15(iv)).
+  - New `typeset/latex_blocks.py` splits `\begin{…matrix}`, `cases`, `array` and `aligned` into rows and cells.
+  - Word: `docx_writer.build_omath` writes native `m:m` grids inside `m:d` brackets, with `^T` / `^{-1}` after
+    a block.
+  - Google: `formulas.render` composes the grid itself (`_composed`) and draws the brackets with PIL.
+  - Text fallback: "[2, 3; 1, 2]".
+  - `model.bare_latex` keeps a whole `\begin…\end` as one formula when it has no tags.
+  - `formulas.py` is shared with the B.Sc. notes, so their matrices are now drawn too (before, they were refused
+    and printed as text). `test_typeset_notes` was changed to match.
+- **The Google copy's lines with formulas** (Q.7 ran off the page; fractions dropped onto lines of their own,
+  leaving lines with only "." or ","; the ")" of "(iii)" moved; a rule ran through each formula's middle).
+  - `docx_writer.google_line` now breaks these lines itself, using Calibri widths from the new
+    `answers/text_width.py`. Those widths were checked against the user's PDF: 0 to 1.8 % wide, never narrow.
+  - A small formula floats at a tab stop in its place, on the text's baseline and above the rule (it may sit up
+    to 4 pt higher). A formula too tall or too wide gets its own line, and the "." or "," after it goes with it.
+  - Each laid-out line is its own paragraph, and only the last keeps with the next, so no keep chains leave big
+    gaps at a page's foot.
+  - `display_slot`: a whole-line formula's baseline sits 0.3 pt above a rule, so the rule passes between a
+    fraction's bar and its denominator.
+  - `split_at_relations`: a formula wider than the line is cut at its top-level = ⇒ ≤ … onto more lines.
+  - A marker ("Ans.", "1.") before a tall formula prints level with it.
+  - `_float` adds the paragraph's space before, because Google measures a float from the top of that space.
+    Without it, a formula printed one line too high after a blank rule.
+  - Hindi and Sanskrit lines keep the old route (`print_mixed_line`, since their widths are not measured), now
+    without keep chains.
+- **Accents.** Google drew → ^ ¯ beside the letter (k̂, x̄, a⃗) and over the space after it. These letters are now
+  small formula pictures (`picture_maths`, `_MARKED_LETTER`).
+- **Fonts.** Google text keeps Calibri. Only characters Google's Calibri lacks (− ≠ ∠ Greek …) go in Cambria
+  Math, so nothing falls back to Arial or a Japanese font (`google_text`, also used for maths written as text).
+- **Markup** (`model.py`):
+  - The part label "(iii)" stays text.
+  - `(4 − x)^{1/3}` stays a superscript.
+  - `d^2y` was read as d to the power "2y". The cause: "[+-−]" in a regex is a range holding every letter.
+  - An interval keeps its "]" (`_MATH` ends at the last "]]").
+  - Invisible maths characters (U+2061…) printed as a box; they are removed.
+  - "dx" / "dy" count as maths, so `d^2y/dx^2` is one formula.
+  - `\mathbb{R}` prints as ℝ, and mathtext gets `\ge` `\le` `\iff` … through `_ALIASES`.
+- **Tables:** each column is at least as wide as its longest word ("Total" had broken as "Tota/l").
+- **"— OR —"** keeps with the line after it.
+- **Gap after a long answer:** an Ans block of 2+ ruled lines has a blank rule before the working (as space before;
+  not before a table).
+
+Checked by eye in the Google PDF (scratchpad `cisce/make_copy.py`, 3 pages):
+- inline fractions stay in their sentences, on the line;
+- the determinant and matrix products print as grids, and the long one is cut at "=";
+- "Total" fits;
+- vectors and hats sit over their letters;
+- ℝ prints.
+
+Limits:
+- Formula pictures use mathtext's serif maths font beside Calibri text.
+- A fraction inside a line sits up to about 3 pt above the text's baseline, so that the rule never crosses it.
+- Word is not on this Mac, so the Word copy's grids were checked only in the XML.
+
+Tests: `test_answer_model.py` +1, `test_answer_docx.py` +6 and 2 changed (the Google layout; the gap after a
+2-line answer), `test_typeset_notes.py` 1 changed. Full suite 789 passed, 21 skipped (it was 782 / 21).
+
+Gates:
+- `data_guard` snapshot `_build/after_answer_cisce_20261214.json`, compared with `after_install_20261212_2.json`:
+  nothing lost, no original touched. Changed: `note_studio.db` and the sheet token.
+- Drift `--project .`: the known STOP (the originals are not on this Mac). Changed 0 in all four engines;
+  `git status engines/` is clean.
+
+Release: `whats_new` tour "2026-12-14-answer-copy-maths" (matrices and long formulas; maths on the line), the /new
+page guide names grids, = line breaks and vector arrows, and `test_answer_copy` checks the tour order. Full suite
+again 789 passed, 21 skipped.
+
+**Mac 2026.12.14.1 built (`--without upsc --zip`) and installed** (11:48). Log: `_build/build_macos_20261214_1.log`.
+- NoteCraft was not running. Database (SQLite backup, integrity ok) and categories copied to
+  `~/NoteStudio_backups/*-before-install-20261214-114710`.
+- The new app was moved in, quarantine cleared, and opened. It answered in about 1 s as 2026.12.14.1. Settings
+  says "Signed in as prashant.kumar15@pw.live", /new shows the new guide words, and the new tour was shown (and
+  closed with "Got it").
+- The installed runtime built the test copy: Word has 6 `m:m` grids and no raw LaTeX; the Google copy's XML is
+  the same as the project build that was checked by eye.
+- The replaced 2026.12.12.1 app was deleted. Only `/Applications/NoteCraft.app` remains.
+- `dist/NoteCraft_Mac_NoUPSC_2026.12.14.1.zip` (692 MB, SHA-256 b61d1469…bc2f) is kept for the team folder. Not
+  published: other Macs and Windows don't get 2026.12.14.1 until it is put there. Windows needs its own build on
+  the Windows PC; then "Try again" on the CISCE run remakes its copy from the saved answers, with no AI cost.
+- Gates `before_install_20261214_1` → `after_install_20261214_1`: nothing lost, no original touched; changed
+  `note_studio.db` and the sheet token. Drift: the known STOP (the originals are not on this Mac), changed 0.
+
 ## Answer copy fixes in NoteCraft 2026.12.12.1 — 12 December 2026
 
 The user sent screenshots of solved answer copies: "there are some issue while generaating solved copy answer see

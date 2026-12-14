@@ -47,6 +47,8 @@ import io
 import math
 import os
 import re
+import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,7 +61,8 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Emu, Pt, RGBColor, Twips
 
-from . import model
+from ..typeset import latex_blocks
+from . import model, text_width
 from .answer import split_choice
 from .paper import question_number
 
@@ -108,11 +111,12 @@ BOX_LINES = 5                    # a labelled box is at least this many ruled li
 CELL_MARGIN = 100                # twips, left and right inside a table cell (top and bottom are 0)
 BORDER = 4                       # eighths of a point: a thin line
 TABLE_SIZE = 11
+WORD_ROOM = 40                   # twips a table column keeps beside its longest word
 DEVANAGARI = re.compile(r"[ऀ-ॿ꣠-ꣿ᳐-᳿]")
 DEVANAGARI_FONT = "Nirmala UI"
 # Exact 22 pt clips tall maths: these get two ruled lines.
 _TALL = re.compile(r"\\(?:[dtc]?frac|sqrt|sum|prod|i{1,3}nt|oint|over|binom)(?![A-Za-z])|"
-                   r"\\lim\s*(?:\\limits\s*)?_")
+                   r"\\lim\s*(?:\\limits\s*)?_|\\begin\s*\{")      # \begin{vmatrix}: a matrix, cases
 _GROUP = r"(?:\{[^{}]*\}|\\[A-Za-z]+|[^\s{}\\])"
 _STACKED = re.compile(r"_\s*" + _GROUP + r"\s*\^|\^\s*" + _GROUP + r"\s*_")
 _PART = re.compile(r"^\s*(?:\*\*)?\(([\w]{1,4})\)(?=\s|\*\*|$|[:.])")
@@ -155,6 +159,102 @@ _FLOAT = (
     '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr>'
     '</pic:pic></a:graphicData></a:graphic></wp:anchor>')
 GOOGLE_SITS = 1.0                # pt between a floating formula's baseline and its rule
+
+# ---- the copy Google prints: lines of text with formulas in them (the user, 14 Dec 2026: fractions
+# were cut onto lines of their own). Distances in pt from a one-line paragraph's top: Google sets
+# its text's baseline about 2 pt above the rule (measured on a printed copy).
+RULE_IN_LINE_PT = LINE_PT - RULE_LIFT_PT["google"]   # 13.5: the line's rule
+TEXT_BASELINE_PT = 11.5
+INLINE_RAISE_PT = 4.0            # a formula inside a line sits at most this much above the text's baseline,
+INLINE_REACH_PT = (6.0, 2.0)     # reaching at most 6 pt above the line's top and 2 pt below its rule
+INLINE_WIDE = 0.55               # wider than this share of the line: a line of its own
+LINE_ROOM_PT = 6.0               # kept free at a laid-out line's end (the widths are estimates)
+TAB_ROOM_PT = 1.5                # between text and the formula after it
+AFTER_FORMULA_PT = 0.6           # between a formula and the text after it
+DISPLAY_SITS_PT = 0.3            # a whole-line formula's baseline above its rule: the rule passes
+#                                  between a fraction's bar and its denominator
+DISPLAY_REACH_PT = (5.0, 2.0)    # how far it may reach above its lines' top and below their bottom
+CONTINUED_INDENT = 360           # twips: the next lines of a formula cut at its = signs
+_PUNCTUATION_AFTER = re.compile(r"[.,;:!?]+")
+# Accents Google draws beside the letter (over the space after it), and the formula that draws them.
+_ACCENTS = {"̂": r"\hat", "̄": r"\bar", "̅": r"\overline", "⃗": r"\vec", "⃑": r"\vec",
+            "̇": r"\dot", "̃": r"\tilde", "̈": r"\ddot", "̌": r"\check", "̆": r"\breve"}
+_LOOSE_MARK = re.compile("[" + "".join(_ACCENTS) + "]")
+_MARKED_LETTER = re.compile("([A-Za-z0-9])([" + "".join(_ACCENTS) + "]+)")
+_RELATION = re.compile(r"\\(?:Rightarrow|Longrightarrow|implies|iff|Leftrightarrow|Longleftrightarrow|approx|"
+                       r"leq?|geq?|neq?|equiv)(?![A-Za-z])|[=<>≤≥≠≈⇒⟹⇔]")
+
+
+@dataclass
+class _Atom:
+    """A piece of a Google line: "text", "space", "tab" (the marker's), "box" (a formula inside the
+    line) or "display" (a formula that needs a line of its own)."""
+    kind: str
+    text: str
+    bold: bool
+    script: str
+    color: RGBColor
+    size: float
+    made: object = None
+    width: float = 0.0
+    base: float = 0.0
+    suffix: str = ""
+
+
+def _inline_base(made) -> float | None:
+    """Where a formula inside a line of text has its baseline (pt below the line's top): the text's,
+    lifted a little when its bottom would cross the rule. None when it does not fit in the line."""
+    base = max(TEXT_BASELINE_PT - INLINE_RAISE_PT, min(TEXT_BASELINE_PT, RULE_IN_LINE_PT - 0.4 - made.depth))
+    if base - made.ascent < -INLINE_REACH_PT[0] or base + made.depth > RULE_IN_LINE_PT + INLINE_REACH_PT[1]:
+        return None
+    return base
+
+
+def display_slot(height: float, ascent: float, depth: float) -> tuple[int, float]:
+    """(ruled lines, baseline in pt below the first line's top) for a whole-line formula: the fewest
+    lines whose rule it can sit on (the user, 14 Dec 2026: a rule ran through each formula's middle)."""
+    if height + 2 <= LINE_PT:
+        return 1, RULE_IN_LINE_PT - GOOGLE_SITS
+    for lines in range(1, 16):
+        for rule in range(lines):
+            base = RULE_IN_LINE_PT + rule * LINE_PT - DISPLAY_SITS_PT
+            if base - ascent >= -DISPLAY_REACH_PT[0] and base + depth <= lines * LINE_PT + DISPLAY_REACH_PT[1]:
+                return lines, base
+    lines = max(1, math.ceil((height + 2) / LINE_PT - 1e-6))
+    return lines, lines * LINE_PT / 2 - RULE_LIFT_PT["google"] - height / 2 + ascent
+
+
+def split_at_relations(latex: str) -> list[str]:
+    """``latex`` cut before each = (⇒, ≤ …) that is not inside braces, \\left…\\right or an
+    environment: "A = B = C" is ["A ", "= B ", "= C"]."""
+    text = str(latex or "")
+    chunks, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            command = re.match(r"\\([A-Za-z]+|.)", text[i:])
+            name = command.group(1) if command else ""
+            if name in ("left", "begin"):
+                depth += 1
+            elif name in ("right", "end"):
+                depth -= 1
+            elif depth == 0 and _RELATION.match(text, i) and text[start:i].strip():
+                chunks.append(text[start:i])
+                start = i
+            i += command.end() if command else 1
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif depth == 0 and _RELATION.match(text, i) and text[start:i].strip() and text[i - 1] not in "<>!":
+            chunks.append(text[start:i])
+            start = i
+            while i + 1 < len(text) and text[i + 1] in "=<>":
+                i += 1
+        i += 1
+    chunks.append(text[start:])
+    return [chunk for chunk in chunks if chunk.strip()]
 
 
 def build(copy: dict, figures: dict[str, dict], out_path: Path, *, logo: bool = True, printer: str = "word") -> dict:
@@ -214,6 +314,18 @@ _KIT_NOT = {"=": "≠", "equiv": "≢", "in": "∉", "subset": "⊄", "supset": 
             "parallel": "∦", "mid": "∤", "<": "≮", ">": "≯", "leq": "≰", "geq": "≱", "exists": "∄"}
 _COMMAND = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])")
 _NOT = re.compile(r"\\not\s*(?:\\([A-Za-z]+)(?![A-Za-z])|([=<>]))")
+# \mathbb{R} … as the double-struck letter (the kit wrote "mathbbR": the user, 14 Dec 2026).
+_MATHBB = re.compile(r"\\mathbb\s*(?:\{\s*([A-Za-z0-9])\s*\}|([A-Za-z0-9]))")
+_DOUBLE_STRUCK = {"C": "ℂ", "H": "ℍ", "N": "ℕ", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "Z": "ℤ"}
+
+
+def double_struck(letter: str) -> str:
+    if letter in _DOUBLE_STRUCK:
+        return _DOUBLE_STRUCK[letter]
+    if letter.isdigit():
+        return chr(0x1D7D8 + int(letter))
+    base = 0x1D538 if letter.isupper() else 0x1D552
+    return chr(base + ord(letter.upper()) - ord("A"))
 
 
 def kit_symbols(latex: str) -> str:
@@ -223,6 +335,7 @@ def kit_symbols(latex: str) -> str:
         return found if found else match.group(0)
 
     latex = _NOT.sub(negated, str(latex or ""))
+    latex = _MATHBB.sub(lambda m: double_struck(m.group(1) or m.group(2)), latex)
     return _COMMAND.sub(lambda m: KIT_SYMBOLS.get(m.group(1), m.group(0)), latex)
 
 
@@ -326,6 +439,109 @@ def finish_math(omath, words: list[tuple[str, bool]], *, bold: bool = False) -> 
             _sty(run, "bi" if any(c.isalpha() for c in text) else "b")
 
 
+_COLUMN_JUSTIFY = {"l": "left", "c": "center", "r": "right"}
+_ALIGNED_ENVS = {"aligned", "align", "align*", "alignedat", "split", "eqnarray", "eqnarray*"}
+
+
+def _control(size: float, color: RGBColor):
+    """An ``m:ctrlPr``: the size and colour of a delimiter or a matrix in an equation."""
+    control = OxmlElement("m:ctrlPr")
+    properties = OxmlElement("w:rPr")
+    properties.append(OxmlElement("w:rFonts", attrs={qn("w:ascii"): MATH_TEXT_FONT, qn("w:hAnsi"): MATH_TEXT_FONT}))
+    properties.append(OxmlElement("w:color", attrs={qn("w:val"): str(color)}))
+    properties.append(OxmlElement("w:sz", attrs={qn("w:val"): str(int(round(size * 2)))}))
+    control.append(properties)
+    return control
+
+
+def _matrix_omml(kit, block: latex_blocks.Block, size: float, color: RGBColor):
+    """A matrix, determinant or cases block as Word draws one: an ``m:m`` grid, inside an ``m:d``
+    with the block's delimiters. None when a cell cannot be built."""
+    grid = OxmlElement("m:m")
+    properties = OxmlElement("m:mPr")
+    columns = OxmlElement("m:mcs")
+    for index in range(block.columns):
+        align = ("r" if index % 2 == 0 else "l") if block.env in _ALIGNED_ENVS else block.align(index)
+        column = OxmlElement("m:mc")
+        column_properties = OxmlElement("m:mcPr")
+        column_properties.append(OxmlElement("m:count", attrs={qn("m:val"): "1"}))
+        column_properties.append(OxmlElement("m:mcJc", attrs={qn("m:val"): _COLUMN_JUSTIFY.get(align, "center")}))
+        column.append(column_properties)
+        columns.append(column)
+    properties.append(columns)
+    properties.append(_control(size, color))
+    grid.append(properties)
+    for row in block.rows:
+        line = OxmlElement("m:mr")
+        for index in range(block.columns):
+            cell = OxmlElement("m:e")
+            latex = row[index] if index < len(row) else ""
+            if latex.strip():
+                built = kit.build_omath(latex, size=Pt(size), color=color)
+                if built is None:
+                    return None
+                cell.extend(list(built))
+            line.append(cell)
+        grid.append(line)
+    if not block.opening and not block.closing:
+        return grid
+    delimited = OxmlElement("m:d")
+    delimiter = OxmlElement("m:dPr")
+    delimiter.append(OxmlElement("m:begChr", attrs={qn("m:val"): block.opening}))
+    delimiter.append(OxmlElement("m:endChr", attrs={qn("m:val"): block.closing}))
+    delimiter.append(_control(size, color))
+    delimited.append(delimiter)
+    holder = OxmlElement("m:e")
+    holder.append(grid)
+    delimited.append(holder)
+    return delimited
+
+
+_SCRIPT_AFTER = re.compile(r"^\s*([\^_])\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\\[A-Za-z]+|[^\s{}\\])")
+
+
+def build_omath(latex: str, *, size: float, color: RGBColor):
+    """(the ``m:oMath``, the words held out of it) for ``latex``: equation_kit's equation, with each
+    matrix, determinant or cases block built as a real Word matrix (the kit flattens them to
+    "b−c & c−a \\ …"). The equation is None when the kit cannot build it."""
+    kit = _maths()
+    prepared, words = prepare_latex(latex)
+    if not latex_blocks.has_blocks(prepared):
+        return kit.build_omath(prepared, size=Pt(size), color=color), words
+    omath = OxmlElement("m:oMath")
+    last = None
+    for piece in latex_blocks.split(prepared):
+        if isinstance(piece, latex_blocks.Block):
+            last = _matrix_omml(kit, piece, size, color)
+            if last is None:
+                return None, words
+            omath.append(last)
+            continue
+        script = _SCRIPT_AFTER.match(piece) if last is not None else None
+        if script:                                       # a transpose or inverse: the block's script
+            mark = script.group(2)
+            built = kit.build_omath(mark[1:-1] if mark.startswith("{") else mark, size=Pt(size), color=color)
+            if built is None:
+                return None, words
+            name = "m:sSup" if script.group(1) == "^" else "m:sSub"
+            scripted = OxmlElement(name)
+            base = OxmlElement("m:e")
+            omath.remove(last)
+            base.append(last)
+            power = OxmlElement("m:sup" if script.group(1) == "^" else "m:sub")
+            power.extend(list(built))
+            scripted.extend((base, power))
+            omath.append(scripted)
+            piece = piece[script.end():]
+        last = None
+        if piece.strip():
+            built = kit.build_omath(piece, size=Pt(size), color=color)
+            if built is None:
+                return None, words
+            omath.extend(list(built))
+    return omath, words
+
+
 MATH_TEXT_FONT = "Cambria Math"
 _SIMPLE = r"\d+(?:\.\d+)?|[A-Za-z]"           # one number or one letter: no brackets needed
 # Commands matplotlib's mathtext (the formula pictures) does not know, and what it draws instead.
@@ -343,7 +559,10 @@ def maths_as_text(latex: str) -> str:
     """LaTeX read as text (the Google copy's maths inside a line): equation_kit's Unicode reading
     with a degree sign, true minus signs, and no brackets round a number or a letter in a
     fraction or root ("49/2", "√3"). ^ and _ that are left are made real scripts by model.runs."""
-    text = _maths().latex_to_unicode(kit_symbols(_DEGREE.sub("°", str(latex or ""))))
+    latex = str(latex or "")
+    if latex_blocks.has_blocks(latex):
+        latex = latex_blocks.as_text(latex)
+    text = _maths().latex_to_unicode(kit_symbols(_DEGREE.sub("°", latex)))
     text = re.sub(rf"√\(({_SIMPLE})\)", r"√\1", text)
     text = re.sub(rf"(?<![\w)])\(({_SIMPLE})\)/", r"\1/", text)
     text = re.sub(rf"/\(({_SIMPLE})\)", r"/\1", text)
@@ -352,7 +571,11 @@ def maths_as_text(latex: str) -> str:
 
 def _float(paragraph, picture: bytes, x: float, top: float, width: float, height: float, *, name: str) -> None:
     """A picture floating over ``paragraph`` (the Google copy): ``x`` from the text's left edge and
-    ``top`` from the paragraph's top, in points."""
+    ``top`` from the top of the paragraph's first line, in points. Google measures from the top of
+    the space before the paragraph, so that is added (the user, 14 Dec 2026: a formula printed a
+    line too high in an answer line with a blank rule before it)."""
+    before = paragraph.paragraph_format.space_before
+    top += before.pt if before is not None else 0.0
     inline = paragraph.add_run().add_picture(io.BytesIO(picture), width=Pt(width), height=Pt(height))._inline
     rid = inline.xpath(".//a:blip/@r:embed")[0]
     anchor = parse_xml(_FLOAT.format(ns=nsdecls("wp", "a", "pic", "r"), rid=rid, name=name, x=int(Pt(x).emu),
@@ -527,13 +750,34 @@ def _node_extent(node, display: bool, scale: float) -> tuple[float, float]:
     return 0.0, 0.0
 
 
+def _latex_extent(latex: str, display: bool) -> tuple[float, float]:
+    """(above, below) the baseline in em, a matrix or cases block measured row by row."""
+    up = down = 0.0
+    for piece in latex_blocks.split(latex):
+        if isinstance(piece, str):
+            if piece.strip():
+                reach_up, reach_down = _extent(_maths().parse_latex(piece), display, 1.0)
+                up, down = max(up, reach_up), max(down, reach_down)
+            continue
+        height = 0.0
+        for row in piece.rows:
+            row_up, row_down = 0.80, 0.36
+            for cell in row:
+                if cell.strip():
+                    cell_up, cell_down = _extent(_maths().parse_latex(cell), False, 1.0)
+                    row_up, row_down = max(row_up, cell_up), max(row_down, cell_down)
+            height += row_up + row_down
+        height += 0.12 * max(0, len(piece.rows) - 1) + 0.2
+        up, down = max(up, height / 2 + _AXIS), max(down, height / 2 - _AXIS)
+    return up, down
+
+
 def maths_extent(latex: str, size: float, *, display: bool) -> tuple[float, float]:
     """(above, below) the baseline in points: how far the formula reaches in Word."""
     try:
-        nodes = _maths().parse_latex(prepare_latex(latex)[0])
+        up, down = _latex_extent(prepare_latex(latex)[0], display)
     except Exception:                    # noqa: BLE001 - a formula the kit cannot read is text
         return TEXT_EXTENT[0] * size, TEXT_EXTENT[1] * size
-    up, down = _extent(nodes, display, 1.0)
     return up * size, down * size
 
 
@@ -697,11 +941,30 @@ def _row_flags(row, *, header: bool = False) -> None:
         properties.append(OxmlElement("w:tblHeader"))
 
 
-def column_widths(rows: list[list[str]], total: int) -> list[int]:
-    """Widths that follow how long each column's text is (within limits), summing to total."""
+def column_widths(rows: list[list[str]], total: int, *, header: bool = False) -> list[int]:
+    """Widths that follow how long each column's text is (within limits), summing to total, each
+    column at least as wide as its longest word (the user, 14 Dec 2026: "Total" broke as "Tota/l").
+    ``header``: the first row prints bold."""
     columns = len(rows[0])
     weights = [min(max(max(len(model.plain(row[c])) for row in rows), 6), 40) for c in range(columns)]
-    widths = [int(total * weight / sum(weights)) for weight in weights]
+    least = []
+    for c in range(columns):
+        widest = max((text_width.width(word, TABLE_SIZE, bold=header and r == 0)
+                      for r, row in enumerate(rows) for word in model.plain(row[c]).split()), default=0.0)
+        least.append(math.ceil(widest * 20) + 2 * CELL_MARGIN + WORD_ROOM)
+    if sum(least) >= total:                  # cannot all fit: shared as their words need
+        shares = [float(value) for value in least]
+    else:
+        shares, fixed = [total * weight / sum(weights) for weight in weights], set()
+        while True:
+            short = {c for c in range(columns) if c not in fixed and shares[c] < least[c]}
+            free = sum(weights[c] for c in range(columns) if c not in fixed | short)
+            if not short or not free:
+                break
+            fixed |= short
+            rest = total - sum(least[c] for c in fixed)
+            shares = [least[c] if c in fixed else rest * weights[c] / free for c in range(columns)]
+    widths = [int(total * share / sum(shares)) for share in shares]
     widths[-1] = total - sum(widths[:-1])
     return widths
 
@@ -753,6 +1016,8 @@ class _Writer:
         self.placed = self.boxes = self.tables = 0
         self.after_table = False
         self.printer = "word"
+        self.inline_formulas = 0         # formulas laid inside lines of text (the Google copy)
+        self.gap = 0                     # ruled lines the next paragraph leaves blank before it
         self.hindi = copy.get("language") == "hindi"
         self.lang = "sa-IN" if copy.get("language") == "sanskrit" else "hi-IN"
         self.kinds = {"subhead": self.subhead, "bullet": self.bullet, "step": self.step, "equation": self.equation,
@@ -842,10 +1107,18 @@ class _Writer:
             number = re.sub(r"(?<=\d)\s+(?=\()", "", number)
         head = number if self.hindi else f"Q.{number}"
         self.line([(model.runs(head, bold=True), BLACK, 13)], align=CENTER, keep=True, before=before)
+        start = self.lines
         self.answer(question.get("ans") or [])
+        # An answer of two lines or more has a blank rule after it (the user, 14 Dec 2026: the
+        # working ran straight on from a long answer).
+        gap = self.lines - start >= 2
         previous_part = ""
         for block in question.get("blocks") or []:
             kind = block["type"]
+            if gap and kind not in ("or", "table"):          # a table's border sets it apart
+                self.gap = GAP_LINES                 # the block's first line takes it as space before
+                self.lines += GAP_LINES
+            gap = False
             if kind == "or":
                 previous_part = ""
             if kind == "subhead":
@@ -854,8 +1127,10 @@ class _Writer:
                     label = part[1].casefold()
                     self.subhead(block, before=GAP_LINES if previous_part and previous_part != label else 0)
                     previous_part = label
+                    self.gap = 0
                     continue
             self.kinds[kind](block)
+            self.gap = 0
 
     def answer(self, ans: list) -> None:
         """Bold navy answers, with a blank rule between separately labelled sub-parts."""
@@ -924,14 +1199,15 @@ class _Writer:
                   align=JUSTIFY)
 
     def or_line(self, block: dict) -> None:
-        self.line([([model.Run("— OR —", True)], BLACK, 12)], align=CENTER)
+        """"— OR —" between two ways: kept with the way after it (never alone at a page's end)."""
+        self.line([([model.Run("— OR —", True)], BLACK, 12)], align=CENTER, keep=True)
 
     def table(self, block: dict) -> None:
         rows = [["" if cell is None else str(cell) for cell in row] for row in block.get("rows") or []]
         columns = max(len(row) for row in rows)
         rows = [row + [""] * (columns - len(row)) for row in rows]
         indent = INDENT["table"][0]
-        widths = column_widths(rows, TEXT_WIDTH - indent)
+        widths = column_widths(rows, TEXT_WIDTH - indent, header=bool(block.get("header")))
         table = self.new_table(len(rows), widths, indent)
         header = bool(block.get("header"))
         for number, (row, cells) in enumerate(zip(table.rows, rows)):
@@ -1019,6 +1295,9 @@ class _Writer:
     def paragraph(self, **layout):
         """A new body paragraph on the rules."""
         paragraph = self.doc.add_paragraph()
+        if self.gap:
+            layout["before"] = max(layout.get("before") or 0, self.gap)
+            self.gap = 0
         _format(paragraph, band=BAND[self.printer], **layout)
         self.after_table = False
         return paragraph
@@ -1049,27 +1328,29 @@ class _Writer:
              before: int = 0, tab: int = 0, underline: bool = False):
         """One body line from pieces of (runs, colour, size): two ruled lines high when it
         holds tall maths. A line that is one formula is a display equation (full-size
-        fractions), centred or at the line's left as the line is."""
+        fractions), centred or at the line's left as the line is. In the copy Google prints, a
+        line with a fraction, root or vector inside its text is laid out by google_line."""
         every = [run for runs, _, _ in pieces for run in runs]
         display = ("center" if align == CENTER else "left") if len(every) == 1 and every[0].math else ""
-        if self.printer == "google" and not display and any(run.math and _tall(run.text) for run in every):
-            self.print_mixed_line(pieces, left=left, hanging=hanging, align=align, keep=keep,
-                                  before=before, tab=tab, underline=underline)
-            return
+        if self.printer == "google" and not display:
+            if any(DEVANAGARI.search(run.text) for run in every if not run.math):
+                if any(run.math and self.picture_maths(run) for run in every):
+                    self.print_mixed_line(pieces, left=left, hanging=hanging, align=align, keep=keep,
+                                          before=before, tab=tab, underline=underline)
+                    return
+            elif any(self.picture_maths(run) for run in every):
+                self.google_line(pieces, left=left, hanging=hanging, align=align, keep=keep, before=before,
+                                 tab=tab, underline=underline)
+                return
         size = max((size for runs, _, size in pieces if runs), default=12)
-        lines, least = self.height(every, bool(display), size)
-        made = None
         if display and self.printer == "google":
-            made = self.formula_picture(every[0], size)
-            if made is not None:                         # as many lines as its picture needs
-                lines = ruled_lines(made.height * min(1.0, (TEXT_WIDTH - left) / 20 / made.width) + 2)
+            _, color, _ = next(piece for piece in pieces if piece[0])
+            if self.google_display(every[0], color=color, size=size, left=left, hanging=hanging, align=align,
+                                   keep=keep, before=before, tab=tab):
+                return None
+        lines, least = self.height(every, bool(display), size)
         paragraph = self.paragraph(left=left, hanging=hanging, align=align, keep=keep, lines=lines, before=before,
                                    tab=tab, least=least)
-        if made is not None:
-            _, color, _ = next(piece for piece in pieces if piece[0])
-            self.float_formula(paragraph, made, color=color, lines=lines, left=left, center=align == CENTER)
-            self.lines += before + lines
-            return paragraph
         for runs, color, size in pieces:
             self.write(paragraph, runs, color=color, size=size, underline=underline, display=display)
         self.lines += before + lines * _wrapped(every, TEXT_WIDTH - left, size)
@@ -1077,24 +1358,304 @@ class _Writer:
 
     def print_mixed_line(self, pieces: list, *, left: int, hanging: int, align, keep: bool | None,
                          before: int, tab: int, underline: bool) -> None:
-        """Give tall inline maths a display line in the PDF so fractions stay stacked."""
+        """A Hindi or Sanskrit line with tall maths, in the copy Google prints: each tall formula on
+        a display line of its own, its full stop or comma with it (Devanagari widths are not measured,
+        so the line cannot be laid out by google_line)."""
         groups, text = [], []
         for runs, color, size in pieces:
             for run in runs:
                 piece = ([run], color, size)
-                if run.math and _tall(run.text):
+                if run.math and self.picture_maths(run):
                     if text:
                         groups.append(text)
                         text = []
                     groups.append([piece])
-                elif run.text.strip() or text:
+                    continue
+                if groups and not text and len(groups[-1]) == 1 and groups[-1][0][0][0].math and not run.math:
+                    mark = _PUNCTUATION_AFTER.match(run.text)
+                    if mark:                                 # "." after a formula prints with it
+                        formula = groups[-1][0][0][0]
+                        groups[-1] = [([model.Run(formula.text + r"\," + mark[0], formula.bold, "", formula.math)],
+                                       groups[-1][0][1], groups[-1][0][2])]
+                        run = model.Run(run.text[mark.end():].lstrip(), run.bold, run.script)
+                        piece = ([run], color, size)
+                if run.text.strip() or text:
                     text.append(piece)
         if text:
             groups.append(text)
         for i, group in enumerate(groups):
             self.line(group, left=left, hanging=hanging if i == 0 else 0, align=align,
-                      keep=True if i < len(groups) - 1 else keep, before=before if i == 0 else 0,
+                      keep=keep if i == len(groups) - 1 else None, before=before if i == 0 else 0,
                       tab=tab if i == 0 else 0, underline=underline)
+
+    # ---- the Google copy: formulas inside a line of text
+    @staticmethod
+    def picture_maths(run: model.Run) -> bool:
+        """Maths the copy Google prints as a picture: a fraction, root, matrix … (taller than a line
+        of text), or a letter with an accent Google cannot draw over it (a⃗, k̂, x̄: Google draws the
+        mark beside the letter, over the space after it)."""
+        if run.math:
+            return _tall(run.text) or bool(_LOOSE_MARK.search(unicodedata.normalize("NFC", maths_as_text(run.text))))
+        return bool(_LOOSE_MARK.search(unicodedata.normalize("NFC", run.text)))
+
+    def google_atoms(self, pieces: list, room: float) -> list[_Atom]:
+        """The line as text pieces, spaces, the marker's tab, inline formulas and display formulas."""
+        atoms: list[_Atom] = []
+
+        def add_text(text: str, bold: bool, script: str, color, size):
+            for part in re.split(r"(\t| +)", text):
+                if not part:
+                    continue
+                if part == "\t":
+                    atoms.append(_Atom("tab", "\t", bold, "", color, size))
+                    continue
+                if atoms and atoms[-1].kind == "display" and part.strip():
+                    mark = _PUNCTUATION_AFTER.match(part)
+                    if mark:                                 # "." after a formula prints with it
+                        atoms[-1].suffix += mark[0]
+                        part = part[mark.end():]
+                        if not part:
+                            continue
+                if atoms and atoms[-1].kind == "display" and not part.strip():
+                    continue
+                kind = "space" if not part.strip() else "text"
+                atoms.append(_Atom(kind, part, bold, script, color, size,
+                                   width=text_width.width(part, size, bold=bold, script=script)))
+
+        def add_formula(latex: str, bold: bool, color, size):
+            made = self.formula_picture(model.Run(latex, bold), size, display=False)
+            if made is not None:
+                base = _inline_base(made)
+                if base is not None and made.width <= INLINE_WIDE * room:
+                    atoms.append(_Atom("box", latex, bold, "", color, size, made=made, width=made.width, base=base))
+                    return
+            atoms.append(_Atom("display", latex, bold, "", color, size))
+
+        for runs, color, size in pieces:
+            for run in runs:
+                if run.math:
+                    if self.picture_maths(run):
+                        add_formula(run.text, run.bold, color, size)
+                        continue
+                    for piece in model.runs(maths_as_text(run.text), bold=run.bold):
+                        add_text(piece.text, piece.bold, piece.script, color, size)
+                    continue
+                text = unicodedata.normalize("NFC", run.text)
+                pos = 0
+                for found in _MARKED_LETTER.finditer(text):
+                    if len(unicodedata.normalize("NFC", found[0])) == 1:
+                        continue                             # a letter with its own accented form (î)
+                    add_text(text[pos:found.start()], run.bold, run.script, color, size)
+                    latex = found[1]
+                    for mark in found[2]:
+                        latex = f"{_ACCENTS.get(mark, '')}{{{latex}}}" if mark in _ACCENTS else latex
+                    add_formula(latex, run.bold, color, size)
+                    pos = found.end()
+                add_text(text[pos:], run.bold, run.script, color, size)
+        return atoms
+
+    def google_line(self, pieces: list, *, left: int, hanging: int, align, keep: bool | None, before: int,
+                    tab: int, underline: bool) -> None:
+        """A line of text with formulas in it, laid out for Google Docs (the user, 14 Dec 2026:
+        fractions were cut onto lines of their own, leaving lines that held only "." or ","). The
+        writer breaks the lines itself from Calibri's widths; each small formula floats at a tab stop
+        in its place, and a formula too tall or too wide for a line of text gets a line of its own,
+        with the full stop or comma after it."""
+        start = left / 20
+        right = TEXT_WIDTH / 20 - LINE_ROOM_PT
+        atoms = self.google_atoms(pieces, right - start)
+        units: list = []                                     # words (lists of atoms), spaces, tabs, displays
+        word: list[_Atom] = []
+        for atom in atoms:
+            if atom.kind in ("text", "box"):
+                word.append(atom)
+                continue
+            if word:
+                units.append(word)
+                word = []
+            units.append(atom)
+        if word:
+            units.append(word)
+        lines: list = []                                     # [atoms, first?] or a display atom
+        current: list[_Atom] = []
+        x = (left - hanging) / 20
+        space = None
+        first = True
+
+        def content(atoms_: list[_Atom]) -> bool:
+            return any(a.kind != "tab" for a in atoms_)
+
+        def flush():
+            nonlocal current, x, first, space
+            if current:
+                lines.append([current, first])
+                first = False
+            current, x, space = [], start, None
+
+        for unit in units:
+            if isinstance(unit, _Atom) and unit.kind == "tab":
+                current.append(unit)
+                x = max(x, (tab or left) / 20)
+                continue
+            if isinstance(unit, _Atom) and unit.kind == "display":
+                if current and current[-1].kind == "tab":    # only the marker ("Ans.", "1.") before it
+                    lines.append((unit, current, first))
+                else:
+                    flush()
+                    lines.append(unit)
+                current, x, space, first = [], start, None, False
+                continue
+            if isinstance(unit, _Atom):                      # a space
+                space = unit
+                continue
+            need = sum(a.width + (TAB_ROOM_PT + AFTER_FORMULA_PT if a.kind == "box" else 0) for a in unit)
+            gap = space.width if (space is not None and content(current)) else 0.0
+            if content(current) and x + gap + need > right:
+                flush()
+                gap = 0.0
+            elif gap:
+                current.append(space)
+            current.extend(unit)
+            x += gap + need
+            space = None
+        flush()
+        for index, item in enumerate(lines):
+            last = index == len(lines) - 1
+            if isinstance(item, _Atom) or isinstance(item, tuple):
+                atom, lead, lead_first = (item, None, False) if isinstance(item, _Atom) else item
+                shown = model.Run(atom.text + (r"\," + atom.suffix if atom.suffix else ""), atom.bold, "", "block")
+                done = self.google_display(shown, color=atom.color, size=atom.size, left=left,
+                                           hanging=hanging if lead else 0, align=align,
+                                           keep=keep if last else None, before=before if index == 0 else 0,
+                                           tab=tab if lead else 0, lead=lead)
+                if not done:                                 # no picture: the formula as text on its line
+                    paragraph = self.paragraph(left=left, hanging=hanging if lead else 0, align=align,
+                                               keep=keep if last else None, before=before if index == 0 else 0,
+                                               tab=tab if lead else 0)
+                    for part in lead or []:
+                        self.google_text(paragraph, part.text, bold=part.bold, script=part.script,
+                                         color=part.color, size=part.size)
+                    self.maths_text(paragraph, shown, color=atom.color, size=atom.size)
+                    self.lines += (before if index == 0 else 0) + 1
+                continue
+            atoms_, is_first = item
+            self.google_text_line(atoms_, left=left, hanging=hanging if is_first else 0, align=align,
+                                  keep=keep if last else None, before=before if index == 0 else 0,
+                                  tab=tab if is_first else 0, underline=underline)
+
+    def google_text_line(self, atoms: list[_Atom], *, left: int, hanging: int, align, keep: bool | None,
+                         before: int, tab: int, underline: bool) -> None:
+        """One laid-out line: its text runs, a tab to a stop before each formula and one after it, and
+        each formula's picture floating at its stop on the text's baseline."""
+        paragraph = self.paragraph(left=left, hanging=hanging, keep=keep, before=before, tab=tab)
+        stops: list[int] = []
+        x = (left - hanging) / 20
+        line_start = x
+        color, size = atoms[0].color, atoms[0].size
+        _text_run(paragraph, "\u200b", color=color, size=size)        # Calibri leads: the line stays on its rule
+        if align == CENTER:
+            used = sum(a.width + (TAB_ROOM_PT + AFTER_FORMULA_PT if a.kind == "box" else 0) for a in atoms)
+            offset = (TEXT_WIDTH / 20 - left / 20 - used) / 2
+            if offset > 1:
+                stop = math.ceil((x + offset) * 20)
+                stops.append(stop)
+                _text_run(paragraph, "\t", color=color, size=size)
+                x = line_start = stop / 20
+        for index, atom in enumerate(atoms):
+            if atom.kind == "tab":
+                _text_run(paragraph, "\t", bold=atom.bold, color=atom.color, size=atom.size)
+                x = max(x, (tab or left) / 20)
+                line_start = x
+                continue
+            if atom.kind != "box":
+                self.google_text(paragraph, atom.text, bold=atom.bold, script=atom.script, color=atom.color,
+                                 size=atom.size, underline=underline)
+                x += atom.width
+                continue
+            if x > line_start + 0.01:
+                stop = math.ceil((x + TAB_ROOM_PT) * 20)
+                stops.append(stop)
+                _text_run(paragraph, "\t", color=atom.color, size=atom.size)
+                x = stop / 20
+            made = atom.made
+            _float(paragraph, _tinted(made.png, atom.color), x, atom.base - made.ascent, made.width, made.height,
+                   name="formula")
+            x += made.width + AFTER_FORMULA_PT
+            if index + 1 < len(atoms):
+                stop = math.ceil(x * 20)
+                stops.append(stop)
+                _text_run(paragraph, "\t", color=atom.color, size=atom.size)
+                x = stop / 20
+            line_start = -1.0                              # the next formula always tabs to its stop
+        for stop in sorted(set(stops)):
+            paragraph.paragraph_format.tab_stops.add_tab_stop(Twips(stop))
+        self.lines += before + 1
+        self.inline_formulas += sum(1 for a in atoms if a.kind == "box")
+
+    def google_text(self, paragraph, text: str, *, bold: bool, script: str, color: RGBColor, size: float,
+                    underline: bool = False) -> None:
+        """Text in the copy Google prints: Calibri, and Cambria Math for each character Google's Calibri
+        does not have (−, Greek, ∴, ≠ …), so nothing falls back to Arial or a Japanese font."""
+        for piece, cambria in text_width.font_runs(text):
+            made = _text_run(paragraph, piece, bold=bold, color=color, size=size, script=script, underline=underline,
+                             lang=self.lang)
+            if cambria and not DEVANAGARI.search(piece):
+                fonts = made._r.get_or_add_rPr().get_or_add_rFonts()
+                fonts.set(qn("w:ascii"), MATH_TEXT_FONT)
+                fonts.set(qn("w:hAnsi"), MATH_TEXT_FONT)
+
+    def google_display(self, run: model.Run, *, color: RGBColor, size: float, left: int, hanging: int, align,
+                       keep: bool | None, before: int, tab: int, lead: list[_Atom] | None = None) -> bool:
+        """A whole-line formula in the copy Google prints: its picture floating over empty ruled lines,
+        its baseline on a rule (the user, 14 Dec 2026: a rule ran through the middle of each formula).
+        A formula wider than the line is cut at its = signs onto more lines (Q.7's matrices ran off the
+        page). ``lead``: a step's number, printed on the formula's first line. False when no picture
+        can be drawn."""
+        room = (TEXT_WIDTH - left) / 20
+        made = self.formula_picture(run, size)
+        if made is None:
+            return False
+        groups = [made]
+        if made.width > room:
+            chunks = split_at_relations(run.text)
+            if len(chunks) > 1:
+                groups, text = [], ""
+                for chunk in chunks:
+                    trial = self.formula_picture(model.Run(text + chunk, run.bold), size) if text else None
+                    if text and trial is not None and trial.width <= room:
+                        text += chunk
+                        continue
+                    if text:
+                        groups.append(self.formula_picture(model.Run(text, run.bold), size))
+                    text = chunk
+                groups.append(self.formula_picture(model.Run(text, run.bold), size))
+                if any(group is None for group in groups):
+                    groups = [made]
+        for index, picture in enumerate(groups):
+            indent = left if index == 0 or align == CENTER else left + CONTINUED_INDENT
+            room_here = (TEXT_WIDTH - indent) / 20
+            scale = min(1.0, room_here / picture.width)
+            lines, base = display_slot(picture.height * scale, picture.ascent * scale, picture.depth * scale)
+            # a marker ("Ans.", "1.") prints level with the formula: the lines above its baseline's
+            # line are left as space before (Google sets a tall line's text on its first line)
+            band = max(0, min(lines - 1, round((base - TEXT_BASELINE_PT) / LINE_PT))) if index == 0 and lead else 0
+            space = max(before, self.gap) if index == 0 else 0             # a gap the block's first line owes
+            self.gap = 0
+            paragraph = self.paragraph(left=indent, hanging=hanging if index == 0 else 0, align=align,
+                                       keep=keep if index == len(groups) - 1 else None, lines=lines - band,
+                                       before=space + band, tab=tab if index == 0 else 0)
+            base -= band * LINE_PT
+            if index == 0 and lead:
+                for atom in lead:
+                    if atom.kind == "tab":
+                        _text_run(paragraph, "\t", bold=atom.bold, color=atom.color, size=atom.size)
+                    else:
+                        self.google_text(paragraph, atom.text, bold=atom.bold, script=atom.script,
+                                         color=atom.color, size=atom.size)
+            self.float_formula(paragraph, picture, color=color, lines=lines, left=indent, center=align == CENTER,
+                               base=base)
+            self.lines += (before if index == 0 else 0) + lines
+        return True
 
     def cell_line(self, paragraph, pieces: list, width: int, *, keep: bool | None = None) -> int:
         """One line inside a table cell; returns about how many ruled lines it takes."""
@@ -1118,6 +1679,9 @@ class _Writer:
         for run in runs:
             if run.math:
                 self.maths(paragraph, run, color=color, size=size, display=display if len(runs) == 1 else "")
+            elif self.printer == "google":
+                self.google_text(paragraph, run.text, bold=run.bold, script=run.script, color=color, size=size,
+                                 underline=underline)
             else:
                 _text_run(paragraph, run.text, bold=run.bold, color=color, size=size, script=run.script,
                           underline=underline, lang=self.lang)
@@ -1130,8 +1694,7 @@ class _Writer:
         if self.printer == "google" and not (display and _tall(run.text)):
             self.maths_text(paragraph, run, color=color, size=size)
             return
-        latex, words = prepare_latex(run.text)
-        omath = kit.build_omath(latex, size=Pt(size), color=color)
+        omath, words = build_omath(run.text, size=size, color=color)
         if omath is None:
             text = kit.latex_to_unicode(kit_symbols(run.text))
             for piece in model.runs(text, bold=run.bold):
@@ -1152,9 +1715,10 @@ class _Writer:
         paragraph._p.append(omath)
 
     @staticmethod
-    def formula_picture(run: model.Run, size: float):
-        """A whole-line formula for Google Docs, drawn the way LaTeX draws it (the B.Sc. notes'
-        formula pictures): Google's own equations print fractions small, slant words and drop bold.
+    def formula_picture(run: model.Run, size: float, *, display: bool = True):
+        """A formula for Google Docs, drawn the way LaTeX draws it (the B.Sc. notes' formula
+        pictures): Google's own equations print fractions small, slant words and drop bold.
+        ``display``: a whole-line formula (full-size fractions), else one inside a line of text.
         None when it cannot be drawn (it then stays an equation)."""
         try:
             from ..typeset import formulas
@@ -1163,7 +1727,7 @@ class _Writer:
             tries = ([rf"\mathbf{{{latex}}}"] if run.bold else []) + [latex, kit_symbols(latex)]
             for source in tries:
                 try:
-                    made = formulas.render(source, size, display=True)
+                    made = formulas.render(source, size, display=display)
                 except formulas.FormulaError:
                     continue
                 return made if made.height > 0 and made.width > 0 else None
@@ -1171,14 +1735,21 @@ class _Writer:
             return None
         return None
 
-    def float_formula(self, paragraph, made, *, color: RGBColor, lines: int, left: int, center: bool) -> None:
+    def float_formula(self, paragraph, made, *, color: RGBColor, lines: int, left: int, center: bool,
+                      base: float | None = None) -> None:
         """Google makes a line taller than its set height to hold a picture, so the formula picture
-        floats over its empty line(s) instead: its baseline just above the rule (one ruled line), or
-        its middle in the middle of its lines (more)."""
+        floats over its empty line(s) instead: its baseline ``base`` pt below the paragraph's top
+        (display_slot: on a rule), else just above the rule (one ruled line) or its middle in the
+        middle of its lines (more)."""
         room_w = (TEXT_WIDTH - left) / 20
-        scale = min(1.0, (lines * LINE_PT - 2) / made.height, room_w / made.width)
+        if base is not None:
+            scale = min(1.0, room_w / made.width)
+        else:
+            scale = min(1.0, (lines * LINE_PT - 2) / made.height, room_w / made.width)
         width, height, depth = made.width * scale, made.height * scale, made.depth * scale
-        if lines == 1:
+        if base is not None:
+            top = base - (height - depth)
+        elif lines == 1:
             top = LINE_PT - RULE_LIFT_PT["google"] - GOOGLE_SITS - (height - depth)   # on the first rule
         else:
             top = lines * LINE_PT / 2 - RULE_LIFT_PT["google"] - height / 2
@@ -1193,12 +1764,7 @@ class _Writer:
         text = maths_as_text(run.text)
         _text_run(paragraph, "​", bold=run.bold, color=color, size=size)
         for piece in model.runs(text, bold=run.bold):
-            made = _text_run(paragraph, piece.text, bold=piece.bold, color=color, size=size, script=piece.script,
-                             lang=self.lang)
-            if not DEVANAGARI.search(piece.text):
-                fonts = made._r.get_or_add_rPr().get_or_add_rFonts()
-                fonts.set(qn("w:ascii"), MATH_TEXT_FONT)
-                fonts.set(qn("w:hAnsi"), MATH_TEXT_FONT)
+            self.google_text(paragraph, piece.text, bold=piece.bold, script=piece.script, color=color, size=size)
 
     # ---- finish
     def finish(self, out_path: Path) -> dict:
