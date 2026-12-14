@@ -15,7 +15,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from . import (brand, categories, category_admin, db, models, note_types, old_app, paths, practice_service,
-               requirements, settings_store, setup_check, signin, updater)
+               requirements, settings_store, setup_check, signin, team_record, updater)
 from .engines import upsc as upsc_engine
 from .version import CHANNEL, VERSION
 from .brand import APP_NAME as APP
@@ -324,7 +324,7 @@ def register(app, render, go):
                     upsc_available=note_types.available("upsc_dcn"),
                     engine_label=note_types.engine_label, storage=storage(),
                     dpp=practice_service.masters_status(), dpp_files=practice_service.MASTER_FILES,
-                    updates=updater.status(),
+                    updates=updater.status(), team_record=team_record.status(),
                     dpp_default=str(upsc_engine.data_dir()),
                     about={"version": VERSION, "channel": CHANNEL, "address": str(request.base_url).rstrip("/"),
                            "python": platform.python_version(), "app": brand.APP_NAME})

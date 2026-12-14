@@ -157,6 +157,8 @@ class Stand:
         self.undrawn = False            # PW AI's drawing fails its label check: a box although drawing was on
         self.doubts: list = []          # where PW AI doubts the key
         self.word_fails = 0             # times the Word step fails before it works
+        self.missing: list = []         # questions the coverage check finds the reading lost
+        self.fix = False                # the final check offers a notation fix
 
     def _raise(self, step: str) -> None:
         if step in self.fail:
@@ -169,8 +171,9 @@ class Stand:
                     {"check": "Questions in order", "result": "ok", "detail": "1 to 3"}]),
                 "answer": ns(write=self.write),
                 "checks": ns(tidy=lambda copy, paper=None: (copy, ["Q2: a doubled space was taken out."]),
-                             local=self.local,
-                             review=self.review),
+                             local=self.local),
+                "coverage": ns(ensure=self.ensure),
+                "final_check": ns(run=self.final, findings=self.final_findings),
                 "figures": ns(resolve=self.resolve),
                 "docx_writer": ns(build=self.build, PRINTERS=("word", "google"))}
 
@@ -200,23 +203,52 @@ class Stand:
         def ask():
             get_session().json("answers", models_, "answers", [{"text": "answer every question"}], {"type": "object"})
             return COPY
-        return copying.deepcopy(_saved(folder, "answers-01.json", ask))
+        written = copying.deepcopy(_saved(folder, "answers-01.json", ask))
+        written["doubts"] = list(self.doubts) or written.get("doubts") or []
+        return written
 
     def local(self, paper, key, copy):
         self.seen["local"] = copy["sections"][0]["questions"][1]["ans"]
         return [{"check": "Every question answered", "result": "ok", "detail": "3 of 3"}]
 
-    def review(self, get_session, models_, paper, key, copy, sources, *, folder, say):
-        self.seen["review"] = {"models": models_}
-        self._raise("review")
+    def ensure(self, get_session, models_, paper_source, key_source, paper, key, *, language, rules, folder, say):
+        """The reading checked against the file (concise notes' source coverage), saved like the real one."""
+        self.seen["coverage"] = {"models": models_, "paper": paper_source, "key": key_source}
+        self._raise("coverage")
 
         def ask():
-            get_session().json("review", models_, "review", [{"text": "check every answer"}], {"type": "object"})
-            return {"done": True, "applied": [{"question": "2"}], "skipped": [], "key_doubts": list(self.doubts),
-                    "problem": ""}
-        found = _saved(folder, "check.json", ask)
-        copy["sections"][0]["questions"][1]["ans"] = ["H_2O"]          # its correction, made in the copy
-        return found
+            get_session().json("coverage", models_, "coverage", paper_source.ai_parts(), {"type": "object"})
+            return {"missing": list(self.missing)}
+        found = _saved(folder, "coverage.json", ask)
+        if found["missing"]:
+            return paper, key, [{"check": "Every question of the file read", "result": "attention",
+                                 "detail": f"The file has questions {', '.join(found['missing'])}, but they were not "
+                                           "read. Press Try again: what is missing is read again."}]
+        return paper, key, [{"check": "Every question of the file read", "result": "ok",
+                             "detail": f"{len(paper['questions'])} questions read."}]
+
+    def final(self, get_session, models_, copy, pdf_path, reprint, *, folder, say):
+        """The printed PDF checked page by page (concise notes' final check); a notation fix is printed again."""
+        self.seen["final"] = {"models": models_, "pdf": Path(pdf_path).name}
+        self._raise("final")
+
+        def ask():
+            get_session().json("final", models_, "final", [{"text": "every page"}], {"type": "object"})
+            return {"reviewed": True}
+        _saved(folder, "final_check.json", ask)
+        if self.fix:
+            fixed = copying.deepcopy(copy)
+            fixed["sections"][0]["questions"][1]["ans"] = ["H_2O"]
+            if reprint(fixed) is not None:
+                copy.clear()
+                copy.update(fixed)
+        return {"verdict": "passed", "reviewed_pages": [1], "blocking": [], "remarks": [],
+                "corrections": 1 if self.fix else 0}
+
+    @staticmethod
+    def final_findings(outcome):
+        return [{"check": "Final check of the printed copy (as for concise notes)", "result": "ok",
+                 "detail": f"All {len(outcome['reviewed_pages'])} page inspected: nothing wrong."}]
 
     def resolve(self, get_session, models_, copy, sources, *, draw, folder, say):
         self.seen["figures"] = {"models": models_, "draw": draw}
@@ -320,8 +352,8 @@ def instance(schema, name: str = ""):
 
 class FakePW:
     """pw_access.gemini_generate and gemini_image. A stand-in names its call in the system text
-    ("paper", "answers", "review"); a real step is answered from its request's schema."""
-    STAND_IN = ("paper", "answers", "review")
+    ("paper", "coverage", "answers", "final"); a real step is answered from its request's schema."""
+    STAND_IN = ("paper", "coverage", "answers", "final")
 
     def __init__(self):
         self.calls: list[dict] = []
@@ -513,9 +545,10 @@ def test_a_complete_run_makes_the_word_file_and_a_passed_report(tmp_path, fake, 
 
     assert Document(made["path"]).paragraphs[0].text == "SCIENCE — CBSE CLASS 10 · 2025 · Set 1"   # the form's title
     assert stand.seen["docx"]["logo"] is False
-    assert stand.seen["docx"]["ans"] == ["H_2O"] == stand.seen["local"]      # the re-check's correction reached Word
+    assert stand.seen["docx"]["ans"] == ["H_2O_2"] == stand.seen["local"]    # no PW AI re-check rewrites answers
     assert (result.questions, result.marks, result.figures) == (3, 6, {"file": 1, "ai": 1, "box": 1})
-    assert fake.kinds() == ["paper", "answers", "review", "figure"]
+    assert fake.kinds() == ["paper", "coverage", "answers", "figure"]          # no PDF here: no final check
+    assert stand.seen["coverage"]["models"] == ["gemini-3.7-flash"] and "final" not in stand.seen
     assert result.cost_inr == pytest.approx(3 * 2.0 + 1.0) and result.calls == 4
     assert {c["count"] for c in fake.calls if c["kind"] != "figure"} == {3}          # the paper's pages
     assert all(c["task_id"].startswith("studio-answers-") and c["token"] == "test-token" for c in fake.calls)
@@ -532,11 +565,11 @@ def test_a_complete_run_makes_the_word_file_and_a_passed_report(tmp_path, fake, 
     assert report["counts"] == {"questions": 3, "marks": 6, "figures": {"file": 1, "ai": 1, "box": 1}}
     assert report["paper"]["code"] == "31/1/1" and report["paper"]["questions"] == 3 and report["paper"]["key"] is None
     checks = {c["check"]: c for c in report["checks"]}
-    assert list(checks) == ["Question paper read", "Questions in order", "Every question answered",
-                            "Second check by PW AI (short and numerical answers)", "Tidied before checking", "Diagrams", "Maps", "Word file"]
+    assert list(checks) == ["Question paper read", "Every question of the file read", "Questions in order",
+                            "Every question answered", "Tidied before checking", "Diagrams", "Maps", "Word file"]
     assert checks["Diagrams"]["detail"].startswith("3 diagrams: 1 from your file, 1 drawn by PW AI, 1 box to fill.")
     assert checks["Maps"]["result"] == "advice" and "f3 (Q3) Fig. 3: Delhi" in checks["Maps"]["detail"]
-    assert checks["Second check by PW AI (short and numerical answers)"]["detail"] == "1 answer line corrected."
+    assert not any(name.startswith("Second check") for name in checks)            # replaced by concise notes' checks
     assert "about 2 pages" in checks["Word file"]["detail"]
     assert [f["source"] for f in report["figures"]] == ["file", "ai", "box"] and report["cost_inr"] == pytest.approx(7.0)
 
@@ -552,8 +585,7 @@ def test_a_missed_diagram_and_doubts_about_the_key_need_attention(tmp_path, fake
     assert checks["Answer key followed"]["result"] == "ok" and checks["Answer key followed"]["detail"].startswith(
         "Marking scheme: the key's answers are printed for 3 questions")
     assert checks["Diagrams"]["result"] == "attention" and 'label missing: "Trachea"' in checks["Diagrams"]["detail"]
-    assert checks["Where PW AI doubts the answer key"]["result"] == "attention"
-    assert report["key_doubts"] == ["Q2: The key gives H2O2; water is H2O."]
+    assert report["key_doubts"] == ["Q2: The key gives H2O2; water is H2O."]     # the answers' own doubts
     assert stand.seen["paper"]["key"].name == "Marking scheme.docx" and stand.seen["paper"]["key"].kind == "docx"
     assert stand.seen["answers"]["key"] == KEY and stand.seen["answers"]["sources"]["key"].role == "key"
 
@@ -573,7 +605,8 @@ def test_a_lost_sign_in_stops_the_run_and_keeps_the_paper_read(tmp_path, fake, s
     assert result.state == "failed" and result.failure == "sign_in" and not result.outputs
     assert result.message.startswith("The Google sign-in has expired.")
     assert result.message.endswith("Try again reuses the work already done (the paper read).")
-    assert result.cost_inr == pytest.approx(2.0) and (tmp_path / "run" / "paper.json").is_file()
+    assert result.cost_inr == pytest.approx(4.0) and (tmp_path / "run" / "paper.json").is_file()   # paper + coverage
+    assert (tmp_path / "run" / "coverage.json").is_file()
     assert result.detail == "note_studio.typeset.ai.AIError"
 
 
@@ -603,7 +636,7 @@ def test_a_word_file_or_a_paper_that_cannot_be_used_is_named_in_plain_words(tmp_
     result, _steps = _make(tmp_path)
     assert result.failure == "docx" and result.message == (
         "The answers are ready, but the Word file could not be made. The Word file was not made: the disk is full. "
-        "Press Try again: the work already done (the paper read, the answers written, the check) is reused.")
+        "Press Try again: the work already done (the paper read, the answers written) is reused.")
     locked, _steps = _make(tmp_path, paper=("Locked.pdf", b"%PDF-1.4 locked"))
     assert locked.failure == "source" and locked.message == "Locked.pdf is locked with a password. Upload an unlocked copy."
     assert locked.cost_inr == 0 and locked.calls == 0
@@ -623,13 +656,33 @@ def test_a_diagram_that_cannot_be_made_never_stops_the_copy(tmp_path, fake, stan
     assert "sign-in has expired" in {c["check"]: c for c in again.report["checks"]}["Diagrams"]["detail"]
 
 
-def test_a_re_check_that_cannot_be_made_leaves_the_copy_for_the_team(tmp_path, fake, stand):
-    stand.fail["review"] = model.AnswerError("PW AI's check was not readable.")
+def test_questions_the_reading_lost_are_never_passed_as_complete(tmp_path, fake, stand):
+    """Run 31 (14 Dec 2026): a 30-question solved paper read as 1 question passed every check."""
+    stand.missing = ["2", "3"]
     result, _steps = _make(tmp_path)
     assert result.state == "complete" and result.report["verdict"] == "needs_attention"
-    check = {c["check"]: c for c in result.report["checks"]}["Second check by PW AI (short and numerical answers)"]
-    assert check == {"check": "Second check by PW AI (short and numerical answers)", "result": "attention",
-                     "detail": "The PW AI re-check could not be made: PW AI's check was not readable."}
+    check = {c["check"]: c for c in result.report["checks"]}["Every question of the file read"]
+    assert check["result"] == "attention" and "2, 3" in check["detail"] and "Try again" in check["detail"]
+
+
+def test_the_final_check_inspects_the_printed_copy_and_prints_a_fix_again(tmp_path, fake, stand):
+    printed = []
+
+    def printer(docx, target, say):
+        printed.append(target.name)
+        target.write_bytes(b"%PDF-1.4 stand-in")
+        return 2
+
+    stand.fix = True
+    result, _steps = _make(tmp_path, pdf_maker=printer)
+    assert result.state == "complete" and result.report["verdict"] == "passed", result.report["checks"]
+    assert stand.seen["final"] == {"models": ["gemini-3.7-flash"],
+                                   "pdf": "CBSE_Class10_Science_31-1-1_2025_Answer_Copy.pdf"}
+    assert len(printed) == 2 and stand.seen["docx"]["ans"] == ["H_2O"]         # the fix reached Word and the PDF
+    assert [o["kind"] for o in result.outputs] == ["docx", "pdf"]               # still one Word file and one PDF
+    assert fake.kinds() == ["paper", "coverage", "answers", "figure", "final"]
+    names = [c["check"] for c in result.report["checks"]]
+    assert names[-1] == "PDF file" and "Final check of the printed copy (as for concise notes)" in names
 
 
 def test_the_runs_choices_and_the_done_words():
@@ -668,8 +721,16 @@ def test_foundation_offers_the_answer_copy_with_two_drop_zones(client):
     assert tour["title"] == "Solved answer copies (Word)"
     assert {s["href"] for s in tour["steps"]} == {"/new"}
     ids = [t["id"] for t in whats_new.TOURS]
-    assert ids[:3] == ["2026-12-14-answer-copy-maths", "2026-12-12-answer-copy-fixes", "2026-12-10-answer-notebook"]
-    for tour_id in ids[:2]:
+    assert ids[:4] == ["2026-12-14-answer-copy-checks", "2026-12-14-answer-copy-maths",
+                       "2026-12-12-answer-copy-fixes", "2026-12-10-answer-notebook"]
+    checks = whats_new.TOURS[0]
+    assert [s["href"] for s in checks["steps"]] == ["/new", "/new", "/automation#answers", "/settings/system#team-record"]
+    assert any(s.startswith("Answer copies from a sheet: on an empty tab press Write the header")
+               for s in guides.for_path("/automation")["steps"])
+    assert any("printed in its own words" in s for s in guides.for_path("/new")["steps"])
+    assert any("data: every finished run is written to the team's sheet" in s
+               for s in guides.for_path("/settings")["steps"])
+    for tour_id in ids[1:3]:
         fixes = next(t for t in whats_new.TOURS if t["id"] == tour_id)
         assert {s["href"] for s in fixes["steps"]} == {"/new"}
     assert any("Matrices and determinants print as grids" in s for s in guides.for_path("/new")["steps"])
@@ -807,7 +868,7 @@ def test_the_paper_and_key_become_one_run_with_both_files(client, pw, stand):
     assert run["state"] == "complete", (run["error"], run["message"])
     assert (run["engine"], run["source"], run["title"]) == ("answers", "answers", "Science 31-1-1")
     assert run["message"] == "Done: 3 questions (6 marks), 3 diagrams: 1 from your file, 1 drawn by PW AI, 1 box to fill."
-    assert run["cost_inr"] == pytest.approx(7.0)
+    assert run["cost_inr"] == pytest.approx(9.0)        # paper, coverage, answers, final (2 each), a drawing (1)
     inputs = Path(run["run_dir"]) / "input"
     assert sorted(p.name for p in inputs.iterdir()) == ["key - Marking scheme.docx", "paper - Science 31-1-1.pdf"]
     assert (inputs / "key - Marking scheme.docx").read_bytes() == key[1]
@@ -855,7 +916,7 @@ def test_a_lost_sign_in_holds_the_queue_and_try_again_pays_only_for_what_is_left
     assert job_queue.wait_idle(120)
     retried = _runs()[1]
     assert retried["state"] == "complete", retried["error"]
-    assert pw.kinds() == ["paper", "answers", "answers", "review", "figure"]  # the paper was read once
+    assert pw.kinds() == ["paper", "coverage", "answers", "answers", "figure", "final"]  # read and checked once
     assert "sign_in_problem" not in json.loads(retried["options_json"])
     assert any(e.startswith("Reusing the paper read from the earlier run") for e in _events(retried))
 
@@ -866,19 +927,20 @@ def test_try_again_after_the_word_file_failed_pays_for_nothing(client, pw, stand
     assert job_queue.wait_idle(120)
     [run] = _runs()
     assert run["state"] == "failed" and "the Word file could not be made" in run["error"]
-    assert "Press Try again: the work already done (the paper read, the answers written, the check) is reused." \
+    assert "Press Try again: the work already done (the paper read, the answers written) is reused." \
         in run["error"]
     paid = pw.kinds()
-    assert paid == ["paper", "answers", "review", "figure"]
+    assert paid == ["paper", "coverage", "answers", "figure"]
     client.post(f"/runs/{run['id']}/again", follow_redirects=False)
     assert job_queue.wait_idle(120)
     retried = _runs()[1]
     assert retried["state"] == "complete", retried["error"]
-    assert pw.kinds() == paid and retried["cost_inr"] == 0                    # nothing paid twice
+    assert pw.kinds() == paid + ["final"]                       # nothing paid twice: only the final check,
+    assert retried["cost_inr"] == pytest.approx(2.0)            # which the failed run never reached
     assert sorted(p.name for p in (Path(retried["run_dir"]) / "input").iterdir()) == [
         "key - Key.pdf", "paper - Science 31-1-1.pdf"]
     assert sorted(p.name for p in (Path(retried["run_dir"]) / "figures").iterdir()) == ["f1.png", "f2.png"]
-    assert any(e.startswith("Reusing the paper read, the answers, the check, the diagrams from the earlier run")
+    assert any(e.startswith("Reusing the paper read, the answers, the diagrams from the earlier run")
                for e in _events(retried))
 
 
@@ -931,4 +993,5 @@ def test_the_real_steps_pay_for_nothing_twice_on_try_again(client, pw, monkeypat
     assert job_queue.wait_idle(300)
     retried = _runs()[1]
     assert retried["state"] in ("complete", "needs_attention"), retried["error"]
-    assert len(pw.calls) == paid
+    assert len(pw.calls) == paid + 1              # only the final check, which the failed run never reached
+    assert (Path(retried["run_dir"]) / "coverage.json").is_file() and (Path(retried["run_dir"]) / "final_check.json").is_file()

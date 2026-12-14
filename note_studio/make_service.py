@@ -260,6 +260,9 @@ def finish(run_id: int, state: str, message: str, *, error: str = "", detail: st
                "pct=CASE WHEN ?='complete' THEN 100 ELSE pct END WHERE id=?",
                (state, message, error, time.time(), cost, state, run_id))
     event(run_id, "done", message, None, status=state, detail=detail)
+    from . import team_record
+
+    team_record.nudge()           # NoteCraft data: sent in the background, never waited for
 
 
 # ------------------------------------------------------------- the lane

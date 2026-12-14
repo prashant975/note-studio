@@ -45,7 +45,9 @@ GUIDES = {
             "follows the ruled lines and question numbers appear centred without marks. Word equations are editable, "
             "including fractions, limits and powers. Matrices and determinants print as grids, a formula too wide "
             "for the line continues on the next line at its = signs, and vector arrows sit over their letter. "
-            "A solutions file works on its own too. Add the question "
+            "A solutions file works on its own too: its answers are already checked, so they are printed in its "
+            "own words, only formatted for the copy. Every page of the file is checked so no question is left out, "
+            "and the printed PDF gets the same final check as concise notes. Add the question "
             "paper as well to have the options checked. Other categories can offer it from Settings → Categories.",
             "UPSC notes: paste the class recording link and, if there is one, add the slides. "
             "If Drive's transcript cannot be read, paste its full text under More options to skip audio extraction.",
@@ -81,6 +83,10 @@ GUIDES = {
             "Google Docs from a sheet (B.Sc. style): paste the link of a tab whose rows link final-notes Google Docs, "
             "press Check rows (free), then Make Google Docs. Three rows are made at a time; each Doc's link goes into "
             "the row's \"Google Doc (B.Sc. style)\" column only after its checks pass. Rows that already have one are skipped.",
+            "Answer copies from a sheet: on an empty tab press Write the header. Your team fills Board, Class, Subject, "
+            "Year and the Drive link of the question paper (and of its solutions, if separate). Paste the Drive folder, "
+            "press Check rows (free), then Make answer copies. Each row becomes its own answer copy in the Smart Queue; "
+            "its Word file and PDF are saved under Board / Class / Subject, and the row gets their links and its Status.",
             "Sheets are shared with the old Short Notes app. Every change keeps a backup of the list.",
         ],
     },
@@ -152,6 +158,9 @@ GUIDES = {
             "Values: the numbers the notes engine starts with. System: engines, Check setup and where your work is kept.",
             f"System → Updates: your version, Check for updates and the team's release folder. A newer {APP} shows "
             "the download progress beside Smart Queue. After it finishes and is checked, a pop-up offers Install update.",
+            f"System → {APP} data: every finished run is written to the team's sheet (who made it, how many notes, "
+            "the result and any problem). Files and notes are never sent. It shows how many runs were sent and any "
+            "problem; a try that did not go through is tried again by itself.",
         ],
     },
 }

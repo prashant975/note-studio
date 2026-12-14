@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 import time
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from . import db, job_queue, make_service, models, requirements
 from .engines import answers as answers_engine
+
+log = logging.getLogger("note_studio.answers")
 
 TYPE = "answer_copy"
 SOURCE = "answers"
@@ -104,6 +107,28 @@ def execute(run: dict) -> None:
     def step(text, pct=None):
         make_service.event(run_id, "step", make_service.plain_step(text), pct)
 
+    sheet, google = options.get("sheet"), None
+    if sheet:                       # a row of a sheet (answer_sheet.py): its files come from Drive at its turn
+        from . import answer_sheet, signin
+
+        try:
+            google = answer_sheet.google()
+            if not options.get("paper_file"):
+                step(f"Taking the question paper of row {sheet.get('row')} from Drive", 2)
+                options = answer_sheet.fetch(google, run_id, options, folder)
+        except signin.SignInNeeded as exc:
+            make_service._sign_in_problem(run_id, options)
+            make_service.finish(run_id, "failed", str(exc), error=str(exc))
+            return
+        except answer_sheet.SheetError as exc:
+            _sheet_failed(google, sheet, str(exc))
+            make_service.finish(run_id, "failed", str(exc), error=str(exc))
+            return
+        try:
+            answer_sheet.mark(google, sheet, answer_sheet.MAKING)
+        except Exception as exc:  # noqa: BLE001 - only the status; the links are written at the end
+            log.warning("answer sheet run %s: status not written: %s", run_id, exc)
+
     paper_name = str(options.get("paper_file") or options.get("file") or "")
     key_name = str(options.get("key_file") or "")
     paper = folder / "input" / paper_name
@@ -121,7 +146,23 @@ def execute(run: dict) -> None:
     result = answers_engine.make((_shown(paper_name), paper.read_bytes()),
                                  (_shown(key_name), key.read_bytes()) if key is not None else None, folder, settings,
                                  token_provider=make_service.typeset_token, step=step, pdf_maker=make_pdf)
-    _record(run_id, options, folder, result)
+    delivered = None
+    if sheet:
+        from . import answer_sheet
+
+        delivered = answer_sheet.deliver(google, options, result, step)
+    _record(run_id, options, folder, result, delivered)
+
+
+def _sheet_failed(google, sheet: dict, words: str) -> None:
+    """The row's Status says the copy did not finish, and why (best effort: the run page says it too)."""
+    from . import answer_sheet
+
+    try:
+        if google is not None:
+            answer_sheet.mark(google, sheet, answer_sheet.FAILED, words)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("answer sheet row %s: status not written: %s", sheet.get("row"), exc)
 
 
 def make_pdf(docx: Path, pdf: Path, say) -> int:
@@ -148,7 +189,8 @@ def done_words(result: answers_engine.Result) -> str:
     return f"Done: {count}{marks}" + (f", {diagrams}" if diagrams else "") + "."
 
 
-def _record(run_id: int, options: dict, folder: Path, result: answers_engine.Result) -> None:
+def _record(run_id: int, options: dict, folder: Path, result: answers_engine.Result,
+            delivered: dict | None = None) -> None:
     now = time.time()
     for position, item in enumerate(result.outputs, start=1):
         db.execute("INSERT INTO run_items (run_id, position, label, state, output_path, cost_inr, created_at, finished_at)"
@@ -170,6 +212,8 @@ def _record(run_id: int, options: dict, folder: Path, result: answers_engine.Res
     state, message = "complete", done_words(result)
     if result.report.get("verdict") != "passed":
         state, message = "needs_attention", message + " Some checks need a look: they are listed on this page."
+    if delivered and delivered.get("problem"):              # a sheet row: not saved in Drive or the sheet
+        state, message = "needs_attention", message + " " + delivered["problem"]
     make_service.finish(run_id, state, message, cost=result.cost_inr)
 
 
@@ -200,16 +244,17 @@ def retry(run_id: int) -> int | None:
 
 def reuse(payload: dict, folder: Path, run_id: int) -> None:
     """Try again after a run that stopped part way (or needs attention) starts with what that run
-    paid for: the paper read, the answers, the check and the diagrams. Each step uses only what
-    still fits (the same files, choices and rules)."""
+    paid for: the paper read and its check, the answers, the diagrams and the final check. Each step
+    uses only what still fits (the same files, choices and rules)."""
     source = payload.get("again_from")
     old = _run(int(source)) if source else None
     if not old or not old["run_dir"] or old["state"] not in ("failed", "needs_attention", "stopped"):
         return
     prior = Path(old["run_dir"])
     copied = []
-    for name, words in (("paper.json", "the paper read"), ("answers", "the answers"), ("check.json", "the check"),
-                        ("figures.json", "the diagrams")):
+    for name, words in (("paper.json", "the paper read"), ("coverage.json", "the paper read"),
+                        ("answers", "the answers"), ("figures.json", "the diagrams"),
+                        ("final_check.json", "the final check")):
         found = sorted(prior.glob("answers-*.json")) if name == "answers" else [prior / name]
         for path in found:
             if path.is_file():

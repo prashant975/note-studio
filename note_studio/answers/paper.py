@@ -191,9 +191,20 @@ def read(get_session: Callable[[], ai.Session], models: list[str], paper_src, ke
     else:
         say("Reading the question paper (PW AI)", 5)
         parts = paper_src.ai_parts() + [{"text": PAPER_TASK}]
-        raw = _asked(PAPER_FAILED, lambda: session().json(
-            "question paper", models, paper_system(paper_src, language, rules), parts, PAPER_SCHEMA,
-            max_tokens=PAPER_TOKENS))
+        try:
+            raw = _asked(PAPER_FAILED, lambda: session().json(
+                "question paper", models, paper_system(paper_src, language, rules), parts, PAPER_SCHEMA,
+                max_tokens=PAPER_TOKENS))
+        except model.AnswerError:
+            if len(groups_of(range(1, int(getattr(paper_src, "pages", 0) or 0) + 1))) < 2 \
+                    or getattr(paper_src, "kind", "") != "pdf":
+                raise
+            # A long solved paper is a very long answer: read it a few pages at a time instead.
+            say("Reading the question paper a few pages at a time (PW AI)", 6)
+            raw = read_groups(session, models, paper_src, groups_of(range(1, paper_src.pages + 1)),
+                              language=language, rules=rules)
+            if not raw.get("questions"):
+                raise model.AnswerError(PAPER_FAILED) from None
         paper = normalise(raw, language, name=paper_src.name, source=paper_src)
         key = None
         if key_src is None and paper["has_answers"]:
@@ -213,6 +224,152 @@ def read(get_session: Callable[[], ai.Session], models: list[str], paper_src, ke
                                 "or make the copy without the key.", "source")
     _save(path, ident, paper, key, key_done=True)
     return paper, key
+
+
+# --------------------------------------------------------------------------- a few pages at a time
+GROUP_PAGES = 4                     # pages a group reads (as concise notes read a lecture by page groups)
+GROUP_PARALLEL = 3                  # groups read at the same time
+GROUP_TASK = ("This extract holds pages {first} to {last} of the file: they are the extract's pages 1 to {count}"
+              "{context}. Copy every question that STARTS on the extract's pages 1 to {count}{only}, as the "
+              "instructions say. Give every page number as a page of this extract (its first page is 1). "
+              "Do not answer any question.")
+
+
+def bare_number(number) -> str:
+    """A question number without a section letter in front: "B12" -> "12", as a file prints it."""
+    return re.sub(r"^[A-Za-z]{1,2}(?=\d)", "", question_number(number)).casefold()
+
+
+def groups_of(pages) -> list[tuple[int, int]]:
+    """Runs of GROUP_PAGES pages, (first, last) one-based, from the given pages (any order)."""
+    pages = sorted({int(p) for p in pages if int(p) > 0})
+    runs: list[list[int]] = []
+    for page in pages:
+        if runs and page == runs[-1][-1] + 1 and len(runs[-1]) < GROUP_PAGES:
+            runs[-1].append(page)
+        else:
+            runs.append([page])
+    return [(run[0], run[-1]) for run in runs]
+
+
+class _Extract:
+    """Some pages of a PDF Source, as PW AI reads them."""
+
+    def __init__(self, source, first: int, last: int):
+        import pymupdf
+
+        self.source, self.first = source, first
+        self.last = min(int(source.pages), last + 1)          # one page more, for a question that runs on
+        self.shown_last = last
+        with pymupdf.open(stream=source.data, filetype="pdf") as whole, pymupdf.open() as part:
+            part.insert_pdf(whole, from_page=first - 1, to_page=self.last - 1)
+            self.data = part.tobytes()
+
+    def ai_parts(self) -> list[dict]:
+        from ..audio import chapter
+
+        return [{"text": f"FILE ({self.source.role}): {self.source.name}, pages {self.first} to {self.last}"},
+                ai.pdf_part(chapter.ai_copy(self.data))]
+
+
+def _moved(ref, offset: int):
+    if isinstance(ref, dict) and isinstance(ref.get("page"), (int, float)) and ref["page"]:
+        ref = {**ref, "page": int(ref["page"]) + offset}
+    return ref
+
+
+def _group_raw(found: dict, offset: int) -> dict:
+    """A group's reading with its pages turned into the whole file's pages."""
+    found = dict(found if isinstance(found, dict) else {})
+    if not isinstance(found.get("questions"), list) and isinstance(found.get("paper"), dict):
+        found = {**found["paper"], "answers": _own_answers(found)}
+    questions = []
+    for item in found.get("questions") if isinstance(found.get("questions"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        item = {**item, "page": (int(item["page"]) + offset) if isinstance(item.get("page"), (int, float))
+                and item["page"] else 0, "figure": _moved(item.get("figure"), offset)}
+        if isinstance(item.get("or"), dict):
+            item["or"] = {**item["or"], "figure": _moved(item["or"].get("figure"), offset)}
+        questions.append(item)
+    answers = []
+    for item in found.get("answers") if isinstance(found.get("answers"), list) else []:
+        if isinstance(item, dict):
+            answers.append({**item, "figures": [_moved(f, offset) for f in item.get("figures") or []
+                                                if isinstance(f, dict)]})
+    return {**found, "questions": questions, "answers": answers}
+
+
+def read_groups(session: Callable[[], ai.Session], models: list[str], source, groups: list[tuple[int, int]], *,
+                language: str, rules: str, numbers: list[str] | None = None) -> dict:
+    """PW AI's reading of these page groups of a PDF, joined into one raw reading (the shape
+    PAPER_SCHEMA asks for). A group that cannot be read is left out and named in "unread_pages";
+    a spent budget or a refused sign-in stops at once. ``numbers``: only these questions."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    system_text = paper_system(source, language, rules)
+    only = f" (only questions {', '.join(numbers)})" if numbers else ""
+    client = session()
+
+    def one(group: tuple[int, int]) -> dict:
+        extract = _Extract(source, *group)
+        count = extract.shown_last - group[0] + 1
+        context = (f"; its page {count + 1} (the file's page {extract.last}) is there only to finish a question "
+                   "that runs on") if extract.last > extract.shown_last else ""
+        task = GROUP_TASK.format(first=group[0], last=extract.shown_last, count=count, context=context, only=only)
+        found = client.json(f"question paper, pages {group[0]}-{extract.shown_last}", models, system_text,
+                            extract.ai_parts() + [{"text": task}], PAPER_SCHEMA, max_tokens=PAPER_TOKENS)
+        return _group_raw(found, group[0] - 1)
+
+    results: dict = {}
+    unread: list[int] = []
+    with ThreadPoolExecutor(max_workers=max(1, min(GROUP_PARALLEL, len(groups))),
+                            thread_name_prefix="paper-pages") as pool:
+        futures = {pool.submit(contextvars.copy_context().run, one, group): group for group in groups}
+        for future, group in futures.items():
+            try:
+                results[group] = future.result()
+            except ai.AIError as exc:
+                if exc.code in STOPS:
+                    for other in futures:
+                        other.cancel()
+                    raise
+                unread += list(range(group[0], group[1] + 1))
+            except Exception:              # noqa: BLE001 - a group that cannot be read is named, never fatal
+                unread += list(range(group[0], group[1] + 1))
+    joined: dict = {"questions": [], "answers": [], "sections": []}
+    seen_questions, seen_answers, seen_sections = set(), set(), set()
+    wanted = {bare_number(n) for n in numbers or []}
+    for group in sorted(results):
+        found = results[group]
+        for key in ("board", "class", "subject", "code", "year", "set", "time", "max_marks", "language"):
+            if found.get(key) and not joined.get(key):
+                joined[key] = found[key]
+        joined["has_answers"] = bool(joined.get("has_answers") or found.get("has_answers"))
+        for section in found.get("sections") if isinstance(found.get("sections"), list) else []:
+            ident = _section_id((section or {}).get("id")) if isinstance(section, dict) else ""
+            if ident and ident not in seen_sections:
+                seen_sections.add(ident)
+                joined["sections"].append(section)
+        for item in found["questions"]:
+            number = question_number(item.get("number"))
+            if not number or number in seen_questions or (wanted and bare_number(number) not in wanted):
+                continue
+            seen_questions.add(number)
+            joined["questions"].append(item)
+        for item in found["answers"]:
+            number = question_number(item.get("number"))
+            if number and number not in seen_answers and (not wanted or bare_number(number) in wanted):
+                seen_answers.add(number)
+                joined["answers"].append(item)
+    joined["unread_pages"] = sorted(set(unread))
+    return joined
+
+
+def save(folder: Path, paper_src, key_src, language: str, rules: str, paper: dict, key: dict | None) -> None:
+    """The reading after the coverage repair, kept under the same identity, so Try again reuses it."""
+    _save(Path(folder) / CACHE, identity(paper_src, key_src, language, rules), paper, key, key_done=True)
 
 
 def _own_answers(raw) -> list | dict | None:

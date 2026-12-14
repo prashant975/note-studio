@@ -2,15 +2,22 @@
 
     1 sources   the question paper (+ answer key) uploads -> Source each               (free)
     2 paper     the paper's questions, marks and choices (+ the key's answers)         (stage "paper")
-    3 answers   every question answered, section by section                            (stage "notes")
-    4 checks    tidied, re-checked by PW AI against the paper and key, checked here    (stage "qc")
-    5 figures   each diagram: from the uploaded file, else drawn by PW AI, else a box  (stage "figures")
-    6 Word      the copy in the team's answer-copy format -> "<paper>_Answer_Copy.docx" (free)
+    3 coverage  the reading checked against every page of the file, repaired once      (stage "paper")
+    4 answers   every question answered, section by section; the file's verified
+                solutions formatted only, their words compared and kept               (stage "notes")
+    5 checks    tidied and checked here, free                                          (free)
+    6 figures   each diagram: from the uploaded file, else drawn by PW AI, else a box  (stage "figures")
+    7 Word      the copy in the team's answer-copy format -> "<paper>_Answer_Copy.docx" (free)
+    8 final     the printed PDF inspected page by page, one notation fix printed again (stage "qc")
 
-An uploaded key is followed exactly; where PW AI doubts it, the quality report says so.
-Each step saves its work in the run folder (paper.json, answers-NN.json, check.json,
-figures.json and figures/), so Try again reuses what was already paid for. A diagram that
-cannot be made never stops the copy: it becomes a labelled box and the report says why."""
+Steps 3 and 8 are concise notes' checks (notesbot/source_coverage.py and final_quality.py), for
+answer copies; they replaced the answer copy's own PW AI re-check (14 Dec 2026), which passed a copy
+that had lost 29 of its 30 questions. An uploaded key is followed exactly; the team verifies a
+file's solutions before upload, so the copy only formats them.
+Each step saves its work in the run folder (paper.json, coverage.json, answers-NN.json,
+answers-exact.json, figures.json and figures/, final_check.json), so Try again reuses what was
+already paid for. A diagram that cannot be made never stops the copy: it becomes a labelled box
+and the report says why."""
 from __future__ import annotations
 
 import shutil
@@ -100,6 +107,28 @@ def _steps():
     from ..answers import answer, checks, docx_writer, figures, paper, sources
 
     return sources, paper, answer, checks, figures, docx_writer
+
+
+def _quality_steps():
+    """Concise notes' checks, for answer copies: the reading against the file, the printed PDF."""
+    from ..answers import coverage, final_check
+
+    return coverage, final_check
+
+
+def _exact_checks(copy: dict) -> list[dict]:
+    kept = copy.get("exact") if isinstance(copy.get("exact"), dict) else {}
+    checked = list(kept.get("checked") or [])
+    if not checked:
+        return []
+    again, from_file = list(kept.get("asked_again") or []), list(kept.get("from_file") or [])
+    detail = f"{_counted(len(checked), 'answer')} from the file compared word for word"
+    if again:
+        detail += f"; Q.{', Q.'.join(again)} changed words and {'were' if len(again) != 1 else 'was'} formatted again"
+    if from_file:
+        detail += (f"; Q.{', Q.'.join(from_file)} printed straight from the file, in its own words, because PW AI "
+                   "kept changing them")
+    return [{"check": "Verified answers kept word for word", "result": "ok", "detail": detail + "."}]
 
 
 def _pages(source) -> int:
@@ -258,8 +287,8 @@ def _pdf(pdf_maker, target: Path, result: Result, say, print_copy: Callable[[Pat
 
 
 def _report(settings: Settings, paper: dict, key: dict | None, key_uploaded: bool, copy: dict, findings: list[dict],
-            review: dict, tidied: list, found: dict, problem: str, stats: dict, target: Path, paid: _Paid,
-            review_checks: list | None = None, pdf_check: dict | None = None) -> dict:
+            tidied: list, found: dict, problem: str, stats: dict, target: Path, paid: _Paid,
+            pdf_check: dict | None = None) -> dict:
     questions = model.copy_questions(copy)
     checks = [{"check": "Question paper read", "result": "ok", "detail":
                f"{_counted(len(paper.get('questions') or []), 'question')} in "
@@ -274,22 +303,7 @@ def _report(settings: Settings, paper: dict, key: dict | None, key_uploaded: boo
                        f"{source}: the key's answers are printed for "
                        f"{_counted(len(key.get('answers') or {}), 'question')}."})
     checks += [dict(f) for f in findings if isinstance(f, dict)]
-    doubts = [w for w in (_doubt_words(d) for d in review.get("key_doubts") or []) if w]
-    if review_checks is not None:                    # the check step's own words (corrected answers need reading)
-        checks += [dict(f) for f in review_checks if isinstance(f, dict)]
-    elif review.get("done"):
-        skipped = review.get("skipped") or []
-        checks.append({"check": "Second check by PW AI (short and numerical answers)",
-                       "result": "attention" if skipped else "ok", "detail":
-                       f"{_counted(len(review.get('applied') or []), 'answer line')} corrected"
-                       + (f"; {_counted(len(skipped), 'suggested correction')} could not be placed: read them in "
-                          "this report and fix those answers by hand" if skipped else "") + "."})
-    else:
-        checks.append({"check": "Second check by PW AI (short and numerical answers)", "result": "attention",
-                       "detail": review.get("problem") or "The second check was not made."})
-    if doubts and review_checks is None:
-        checks.append({"check": "Where PW AI doubts the answer key", "result": "attention", "detail":
-                       "The copy prints the key's answer, as uploaded. Look at these: " + "; ".join(doubts)})
+    doubts = [w for w in (_doubt_words(d) for d in copy.get("doubts") or []) if w]
     if tidied:
         checks.append({"check": "Tidied before checking", "result": "advice",
                        "detail": "; ".join(str(t) for t in tidied[:30])})
@@ -314,7 +328,7 @@ def _report(settings: Settings, paper: dict, key: dict | None, key_uploaded: boo
             "engine": ENGINE, "revision": REVISION, "file": target.name, "title": copy.get("title", ""),
             "diagrams": settings.diagrams, "language": settings.language, "paper": summary,
             "counts": {"questions": len(questions), "marks": total_marks(paper), "figures": counts},
-            "checks": checks, "key_doubts": doubts, "review": review, "tidied": list(tidied), "figures": figures,
+            "checks": checks, "key_doubts": doubts, "tidied": list(tidied), "figures": figures,
             "word": stats, "cost_inr": cost, "calls": calls}
 
 
@@ -354,8 +368,6 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
     done: list[str] = []
     stages = settings.models
     try:
-        from ..typeset import ai
-
         sources_step, paper_step, answer_step, checks_step, figures_step, writer = _steps()
         say("Opening the question paper" + (" and the answer key" if key else ""), 4)
         paper_source = sources_step.load("paper", paper[0], paper[1])
@@ -370,7 +382,11 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
                                            key_source, language=settings.language, rules=settings.rules,
                                            folder=folder, say=say)
         done.append("the paper read")
-        findings = list(paper_step.check(found, key_found) or [])
+        coverage_step, final_step = _quality_steps()
+        found, key_found, covered = coverage_step.ensure(
+            paid.get, stages.get("paper") or stages.get("notes") or [], paper_source, key_source,
+            found, key_found, language=settings.language, rules=settings.rules, folder=folder, say=say)
+        findings = list(covered or []) + list(paper_step.check(found, key_found) or [])
 
         result.failure, result.message = "answers", FAILURE_WORDS["answers"]
         say(f"Writing the answers to {_counted(len(found.get('questions') or []), 'question')}, section by section"
@@ -382,15 +398,7 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
         result.failure, result.message = "check", FAILURE_WORDS["check"]
         say("Checking every answer against the paper" + (" and the key" if key_found else ""), 55)
         copy, tidied = checks_step.tidy(copy, found)
-        try:
-            review = checks_step.review(paid.get, stages.get("qc") or stages.get("notes") or [], found, key_found,
-                                        copy, sources, folder=folder, say=say)
-        except (model.AnswerError, ai.AIError) as problem:           # the copy stands; the report says so
-            if problem.code in ("sign_in", "budget"):
-                raise
-            review = {"done": False, "applied": [], "skipped": [], "key_doubts": [],
-                      "problem": f"The PW AI re-check could not be made: {problem}"}
-        done.append("the check")
+        findings += _exact_checks(copy)
         findings += list(checks_step.local(found, key_found, copy) or [])
 
         say("Diagrams: taking them from your file, else " + ("PW AI draws them and checks the labels"
@@ -408,11 +416,24 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
         printed = (lambda path: writer.build(copy, figures_found, path, logo=settings.logo, printer="google")) \
             if hasattr(writer, "PRINTERS") else None
         pdf_check = _pdf(pdf_maker, target, result, say, printed) if pdf_maker is not None else None
+        if pdf_check and pdf_check.get("result") == "ok":
+            def reprint(corrected: dict):
+                """The corrected copy: its Word file and its PDF made again (no AI cost)."""
+                writer.build(corrected, figures_found, target, logo=settings.logo)
+                again = (lambda path: writer.build(corrected, figures_found, path, logo=settings.logo,
+                                                   printer="google")) if hasattr(writer, "PRINTERS") else None
+                outputs = list(result.outputs)
+                made = _pdf(pdf_maker, target, result, say, again)
+                result.outputs = outputs
+                return target.with_suffix(".pdf") if made.get("result") == "ok" else None
 
-        say("Writing the quality report", 96)
-        review_checks = checks_step.review_findings(review) if hasattr(checks_step, "review_findings") else None
-        result.report = _report(settings, found, key_found, key_source is not None, copy, findings, review, tidied,
-                                figures_found, figures_problem, stats, target, paid, review_checks, pdf_check)
+            outcome = final_step.run(paid.get, stages.get("qc") or stages.get("notes") or [], copy,
+                                     target.with_suffix(".pdf"), reprint, folder=folder, say=say)
+            findings += final_step.findings(outcome)
+
+        say("Writing the quality report", 99)
+        result.report = _report(settings, found, key_found, key_source is not None, copy, findings, tidied,
+                                figures_found, figures_problem, stats, target, paid, pdf_check)
         result.questions = result.report["counts"]["questions"]
         result.marks = result.report["counts"]["marks"]
         result.figures = dict(result.report["counts"]["figures"])

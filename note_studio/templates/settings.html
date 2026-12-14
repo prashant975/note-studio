@@ -273,6 +273,20 @@
   </details>
 </section>
 
+<section class="card" id="team-record">
+  <div class="hd"><div class="grow"><h2>{{ brand.APP_NAME }} data</h2>
+    <p class="d">Every finished run is written to the team's sheet: who made it, how many notes, the result and, when something went wrong, the problem. Files and notes are never sent.</p></div>
+    <span class="chip xs {{ 'warn' if team_record.problem else 'ok' if not team_record.waiting else 'info' }}">{{ 'Not going through' if team_record.problem else 'Up to date' if not team_record.waiting else 'Waiting to send' }}</span></div>
+  <div class="tablewrap"><table class="data values-table">
+    <tbody>
+      <tr><td>Sent</td><td>{{ team_record.sent }} run{{ '' if team_record.sent == 1 else 's' }}{% if team_record.last_sent %} <span class="small muted">last {{ team_record.last_sent }}</span>{% endif %}</td></tr>
+      <tr><td>Waiting to be sent</td><td>{{ team_record.waiting }}</td></tr>
+      <tr><td>Sheet</td><td class="small"><a href="{{ team_record.url }}" target="_blank" rel="noopener noreferrer">Open the team sheet</a></td></tr>
+    </tbody>
+  </table></div>
+  {% if team_record.problem %}<div class="bd"><div class="note warn">{{ ico.state('warn', 16, 'nico') }}<div class="ntext"><div class="hd">The last try did not go through. It is tried again by itself.</div><div class="small">{{ team_record.problem }}</div></div></div></div>{% endif %}
+</section>
+
 <section class="card" id="engines">
   <div class="hd"><div class="grow"><h2>Note engines</h2>
     <p class="d">Copies of your note apps that {{ brand.APP_NAME }} runs, and its own typeset notes engine. The original apps keep working exactly as before.</p></div></div>

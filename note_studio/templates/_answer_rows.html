@@ -1,0 +1,24 @@
+{#- Solved answer copies from a sheet: what Write the header or Check rows found (Check rows only reads the sheet). -#}
+{% import "_icons.html" as ico with context %}
+{% if problem %}
+<div class="note warn" role="alert">{{ ico.state('warn', 16, 'nico') }}<div class="ntext"><div class="hd">{{ problem }}</div></div></div>
+{% elif written %}
+<div class="note ok">{{ ico.state('ok', 16, 'nico') }}<div class="ntext"><div class="hd">{{ written }}</div>
+  <div class="bd">{{ header | join(' · ') }}</div></div></div>
+{% else %}
+<div class="note {{ 'ok' if found.ready else 'info' }}">{{ ico.state('ok' if found.ready else 'info', 16, 'nico') }}<div class="ntext">
+  <div class="hd">Tab “{{ found.tab }}”: {{ found.ready | length }} row{{ '' if found.ready | length == 1 else 's' }} would be made</div>
+  <div class="bd">{{ found.done | length }} chosen row{{ ' already has' if found.done | length == 1 else 's already have' }} a Word file and {{ 'is' if found.done | length == 1 else 'are' }} skipped.
+    {% if found.unlinked %}{{ found.unlinked | length }} row{{ '' if found.unlinked | length == 1 else 's' }} ({{ found.unlinked[:8] | map(attribute='row') | join(', ') }}{{ '…' if found.unlinked | length > 8 }}) {{ 'has' if found.unlinked | length == 1 else 'have' }} no Drive link to the question paper and {{ 'is' if found.unlinked | length == 1 else 'are' }} skipped.{% endif %}</div>
+</div></div>
+{% if found.ready %}
+<div class="tablewrap"><table class="data">
+  <thead><tr><th>Row</th><th>Board</th><th>Class</th><th>Subject</th><th>Year</th><th>Files</th></tr></thead>
+  <tbody>{% for r in found.ready[:60] %}
+    <tr><td>{{ r.row }}</td><td>{{ r.board }}</td><td>{{ r.class }}</td><td>{{ r.subject }}</td><td>{{ r.year }}</td>
+      <td><a href="https://drive.google.com/file/d/{{ r.paper_id }}/view" target="_blank" rel="noopener noreferrer">Paper</a>{% if r.key_id %} · <a href="https://drive.google.com/file/d/{{ r.key_id }}/view" target="_blank" rel="noopener noreferrer">Solutions</a>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% if found.ready | length > 60 %}<p class="small muted">…and {{ found.ready | length - 60 }} more.</p>{% endif %}
+{% endif %}
+{% endif %}

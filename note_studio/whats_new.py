@@ -27,6 +27,16 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-14-answer-copy-checks", title="Answer copies: word for word, and from a sheet", steps=[
+        dict(title="Your solutions, only formatted", href="/new", icon="file-text",
+             text="A solutions file or marking scheme you add is printed in its own words, only set out in the answer-copy style. No labels or words are added, and an answer that drifts from the file is written again or taken straight from it."),
+        dict(title="Nothing left out, the same checks as concise notes", href="/new", icon="check",
+             text="Every page of your file is checked against what was read, so a question that was missed is read again rather than passed as done. The printed PDF then gets the final check concise notes get, and the run page lists what it found."),
+        dict(title="Answer copies from a sheet", href="/automation#answers", icon="file-text",
+             text="Your team pastes the Drive link of each question paper into a sheet. Sheet automation makes every row's copy, saves the Word file and the PDF in your Drive folder under Board / Class / Subject, and writes their links into the row."),
+        dict(title=f"{APP} data", href="/settings/system#team-record", icon="check",
+             text="Every finished run is written to the team's sheet: who made it, how many notes, the result and any problem. Files and notes are never sent. Settings → System shows what was sent."),
+    ]),
     dict(id="2026-12-14-answer-copy-maths", title="Answer copies: matrices and neater maths", steps=[
         dict(title="Matrices, determinants and long formulas", href="/new", icon="file-text",
              text="Matrices and determinants print as grids with their brackets or bars, in the Word file and the PDF. A formula too wide for the page continues on the next line at its = signs, so nothing runs off the page."),

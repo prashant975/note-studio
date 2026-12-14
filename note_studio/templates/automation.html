@@ -8,7 +8,8 @@
     <h1>Sheet automation</h1>
     <p class="sub">Notes for every new row of your Google Sheets, filed in Drive with the links written back: the same run as the Short Notes app.</p>
   </div>
-  <div class="acts"><a class="btn" href="#gdocs">{{ ico.i('file-text', 15) }} Google Docs from a sheet (B.Sc. style)</a></div>
+  <div class="acts"><a class="btn" href="#answers">{{ ico.i('file-text', 15) }} Answer copies from a sheet</a>
+    <a class="btn" href="#gdocs">{{ ico.i('file-text', 15) }} Google Docs from a sheet (B.Sc. style)</a></div>
 </div>
 
 {% include "_queue_strip.html" %}
@@ -77,6 +78,52 @@
 
   {% include "_automation_live.html" %}
 </div>
+
+<section class="card" id="answers">
+  <div class="hd"><div class="grow"><h2>Solved answer copies from a sheet</h2>
+    <p class="d">Your team pastes the Drive link of each question paper (and of its solutions, when they are a separate file) into a row. Each row becomes a solved answer copy, made as from New notes. The Word file and the PDF are saved in your Drive folder under Board / Class / Subject, and their links are written into the row.</p></div></div>
+  {% if not answer_categories %}
+  <div class="bd"><p class="quiet-line">{{ ico.i('folder', 15) }} No category makes solved answer copies yet. Foundation offers them; other categories can offer them from <a href="/settings/categories">Settings → Categories</a>.</p></div>
+  {% else %}
+  <form class="bd" method="post" action="/automation/answers/run" id="answer-form"
+        data-confirm="Make a solved answer copy for every chosen row that has no Word file yet? This uses PW AI credit for each row.">
+    <label class="field"><span>Sheet link</span>
+      <input type="text" inputmode="url" name="sheet_link" required maxlength="2000" autocomplete="off" data-remember="answer_sheet_link"
+             placeholder="Paste the link of the sheet tab, e.g. https://docs.google.com/spreadsheets/d/…/edit#gid=…">
+      <span class="hint">Row 1 holds the columns: {{ answer_header | join(' · ') }}. On a new, empty tab, press Write the header.</span></label>
+    <label class="field"><span>Drive folder for the copies</span>
+      <input type="text" inputmode="url" name="folder_link" required maxlength="2000" autocomplete="off" data-remember="answer_folder_link"
+             placeholder="https://drive.google.com/drive/folders/…">
+      <span class="hint">Board, Class and Subject folders are made inside it when missing. A copy made again replaces its earlier files, so the links stay the same.</span></label>
+    <div class="field-row">
+      <label class="field"><span>Category</span>
+        <select name="category">{% for c in answer_categories %}<option value="{{ c.id }}">{{ c.label }}</option>{% endfor %}</select>
+        <span class="hint">Its rules and the row's subject are used, as on New notes.</span></label>
+      <label class="field"><span>Rows</span>
+        <input type="text" name="rows" maxlength="200" placeholder="All rows without a Word file" autocomplete="off">
+        <span class="hint">Optional, e.g. 2-10 or 2, 5, 8.</span></label>
+    </div>
+    <div class="form-end">
+      <button class="btn" type="button" hx-post="/automation/answers/header" hx-include="#answer-form" hx-target="#answer-rows" hx-swap="innerHTML"
+              {% if signin.state != 'ready' %}disabled{% endif %}>{{ ico.i('file-text', 15) }} Write the header</button>
+      <button class="btn" type="button" hx-post="/automation/answers/check" hx-include="#answer-form" hx-target="#answer-rows" hx-swap="innerHTML"
+              {% if signin.state != 'ready' %}disabled{% endif %}>{{ ico.i('eye', 15) }} Check rows</button>
+      <button class="btn primary" type="submit" data-busy {% if signin.state != 'ready' %}disabled{% endif %}>{{ ico.i('sparkles', 15) }} Make answer copies</button>
+      <span class="hint">Check rows is free. Rows that already have a Word file are skipped.</span>
+    </div>
+    <div id="answer-rows"></div>
+  </form>
+  {% if answer_recent %}
+  <div class="ft"><ul class="needs">
+    {% for r in answer_recent %}
+    <li><span class="nico {{ {'complete': 'ok', 'failed': 'danger', 'needs_attention': 'warn', 'stopped': 'warn'}.get(r.state, '') }}">{{ ico.i('file-text', 15) }}</span>
+      <div class="grow"><a class="run-link" href="/runs/{{ r.id }}">{{ r.title }}</a><span class="small muted">{{ r.message }}</span></div>
+      <span class="small muted" data-time="{{ r.created_at }}"></span></li>
+    {% endfor %}
+  </ul></div>
+  {% endif %}
+  {% endif %}
+</section>
 
 <section class="card" id="gdocs">
   <div class="hd"><div class="grow"><h2>Google Docs from a sheet (B.Sc. style)</h2>

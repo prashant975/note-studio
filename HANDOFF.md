@@ -1,5 +1,113 @@
 # Note Studio — Handoff (newest first)
 
+## NoteCraft 2026.12.14.2: answer copies use the concise-notes checks and keep verified solutions word for word; NoteCraft data sheet; answer copies from a sheet — 14 December 2026
+
+The user showed the Windows Runs page ("there are many issue while generating copy") and uploaded run 31 here
+(2020 CBSE Class 10 Science 31/1/1, a 13-page solutions PDF). Then:
+- "follow each relevent quality which are used in consice note making and also make notecraft data …
+  no need to store their pdf but store what the error they are facing", with the data sheet;
+- "dont use there own check use the concise note check", "because it was failng write now",
+  "all content are already verified so you have to just format them in copy style";
+- later: answer copies run from a sheet, with a second sheet and a Drive folder.
+
+**Run 31, what went wrong.**
+- The single whole-file PW AI reading of the 13 pages failed twice and returned only Q.1.
+- Every check compared against that reading, so the run passed as "complete" with 1 question.
+- The answer prompt also reworded the verified solutions and added "Definition:" / "Example:" labels.
+
+**A. Answer copies (engines/answers.py order: paper read → coverage → paper check → answers → tidy/local checks
+→ figures → Word → PDF → final check → report).**
+- `paper.read`: when the whole-file call fails, the PDF is read 4 pages at a time (`read_groups`, 3 in parallel).
+- New `answers/coverage.py`, from concise `source_coverage.py`:
+  - the question labels printed in the file are counted (`printed_numbers`);
+  - a PW AI review checks every page against the reading;
+  - missing questions are read again once from their pages;
+  - a copy still missing questions is "attention", never complete;
+  - Try again reuses `coverage.json` and does not pay twice.
+- New `answers/exact.py`:
+  - when the key is solutions or a marking scheme, the prompt says to format the file's words, never change
+    them, and add no labels;
+  - every such answer is compared word for word;
+  - a changed answer is asked again once; if it still differs, it is built straight from the file
+    (`from_key`).
+- New `answers/final_check.py`, from concise `final_quality.py`:
+  - the printed PDF is checked locally and by a PW AI review with the concise blocking kinds;
+  - only notation-only edits are accepted, then the copy is printed again;
+  - `notation_artifacts`, `chemistry_findings` and `CHEMISTRY_QUALITY_RULES` are imported from
+    engines/shortnotes (not edited).
+- The old PW AI "Second check" (`checks.review`, check.json) was removed.
+- `answer_service.reuse` copies coverage.json, answers-exact.json and final_check.json.
+
+**B. NoteCraft data (`team_record.py`, sheet "Notecraft data" 1lMhpncA…).**
+- A background thread (installed app only) scans finished runs and sends new or changed ones as one row each
+  to the "Runs" tab. It is nudged by `make_service.finish`.
+- Each row holds: key, finished, person, computer, system, version, note type, category, subject, language,
+  title, from, result, notes made, cost, minutes, and the problem in run-page words (home path removed).
+- No files are sent.
+- "People" is formulas: notes made, runs, cost and last run per person, plus a count per result.
+- Settings → System shows a "NoteCraft data" card.
+- Local table `team_record`.
+- Writes go as the team service account first, then the signed-in person.
+- On the real sheet:
+  - this Mac's 31 runs were sent as prashant.kumar15@pw.live;
+  - Sheet1 became Runs, and People was added;
+  - a bug found there was fixed: rows inserted under the header made the People formula's range move and took
+    the header's bold. Appends now OVERWRITE and the formulas use whole columns.
+- The sheet is shared with qbg-studio-bot@sage-tribute-501712-e9.iam.gserviceaccount.com as editor (it already
+  was when checked on the user's go). That account read the tabs and header with the build's key, so every
+  install can write.
+
+**C. Answer copies from a sheet (`answer_sheet.py`, Sheet automation → "Solved answer copies from a sheet").**
+- The user chose:
+  - columns Board, Class, Subject, Year, Question paper (Drive link), Solutions / answer key (Drive link, if
+    separate), Title, then Status, Word file, PDF, Problem (NoteCraft fills these);
+  - folders Board / Class / Subject;
+  - the Word file (.docx) itself as the "doc" link.
+- How it works:
+  - Write the header (empty row 1 only), Check rows (free), Make answer copies.
+  - Each row becomes one ordinary Notes-lane answer-copy run, 3 at a time, with `options["sheet"]`.
+  - The run downloads its files from Drive at its turn; a Google Doc is exported as .docx.
+  - After the copy is made, it uploads the .docx and .pdf under Board / Class / Subject. The folders fall back
+    to the paper's own board, class and subject.
+  - Uploaded files carry the appProperty `notecraft_paper`, so a copy made again replaces its files and the
+    links stay the same.
+  - It writes Status, the links and Problem into the row, only while the row links the same paper and never
+    over a filled link cell.
+- The header was written into the user's sheet "Answer copy" (1RKrC8E2…, Sheet1); the folder is "Anwer copy"
+  (1AOXYJqt…).
+- No copy has been made from the sheet yet: that is paid.
+
+Tests: test_answer_quality.py (11), test_team_record.py (18), test_answer_sheet.py (16). test_answer_copy,
+test_answer_checks and the tour test were changed. Full suite 829 passed, 21 skipped (it was 789 / 21). One run
+earlier had a one-off failure in `test_notes_qc_engine` (a queue timing test); it passed alone and on the rerun.
+
+Gates: `data_guard` snapshots `_build/after_answer_concise_checks_20261214.json` and (after C)
+`_build/after_answer_sheet_20261214.json`, each compared with `after_install_20261214_1.json`:
+- nothing lost, no original touched;
+- new: run 31's files; changed: `note_studio.db` and the sheet token;
+- drift `--project .`: the known STOP, with 0 engine files changed.
+
+Release items are ready: `whats_new` tour "2026-12-14-answer-copy-checks", and the /new, /automation and
+/settings guides.
+
+The user then said "yes share it, build and install and push".
+
+**Mac 2026.12.14.2 built (`--without upsc --zip`) and installed** (21:05). Log: `_build/build_macos_20261214_2.log`.
+- The open NoteCraft was the one opened at 11:47 after the morning install; nothing was running or waiting in
+  it. It was asked to quit (AppleScript) and closed.
+- The database (SQLite backup, integrity ok) and categories were copied to
+  `~/NoteStudio_backups/*-before-install-20261214-210529`.
+- The new app was moved in, quarantine cleared, and opened. It answered in 3 s as 2026.12.14.2:
+  - Settings says "Signed in as prashant.kumar15@pw.live";
+  - Sheet automation shows "Solved answer copies from a sheet";
+  - Settings → System → NoteCraft data says "Up to date", 31 sent, 0 waiting.
+- The replaced 2026.12.14.1 app was deleted. Only `/Applications/NoteCraft.app` remains.
+- `dist/NoteCraft_Mac_NoUPSC_2026.12.14.2.zip` (692 MB, SHA-256 96817369…a213) is kept for the team folder.
+  It is not published. The Windows PC already showed a 2026.12.14.2 of its own; the file names keep the Mac and
+  Windows updates apart.
+- Gates `before_install_20261214_2` → `after_install_20261214_2`: nothing lost, no original touched;
+  `note_studio.db` changed. Drift: the known STOP, changed 0.
+
 ## Answer copy: 16 print issues from a CISCE Class 12 Maths copy fixed; Mac 2026.12.14.1 built and installed — 14 December 2026
 
 The user sent a generated PDF (CISCE Class 12 Mathematics 1226-860, 28 pages) and 3 screenshots: "see what are

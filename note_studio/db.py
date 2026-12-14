@@ -88,6 +88,15 @@ CREATE TABLE IF NOT EXISTS job_queue (
     finished_at  REAL
 );
 CREATE INDEX IF NOT EXISTS job_queue_state ON job_queue(state);
+
+-- NoteCraft data (team_record.py): what each finished run last sent to the team sheet.
+CREATE TABLE IF NOT EXISTS team_record (
+    run_id      INTEGER PRIMARY KEY,
+    person      TEXT NOT NULL DEFAULT '',
+    version     TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    sent_at     REAL
+);
 """
 
 

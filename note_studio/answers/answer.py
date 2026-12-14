@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..typeset.ai import AIError
-from . import model
+from . import exact, model
 
 MAX_QUESTIONS = 10           # a batch: at most this many questions ...
 MAX_MARKS = 40                # ... or this many marks
@@ -311,7 +311,27 @@ def system(paper: dict, *, rules: str, key_kind: str, diagrams: str) -> str:
         "files have it. The copy uses the exact drawing. If the source shows only a prompt and the answer needs "
         'a different figure, set "new_drawing": true and omit ref.',
     ]
-    if key_words:
+    if key_kind in exact.FORMAT_KINDS:
+        lines += [
+            "",
+            "THE FILE'S SOLUTIONS ARE VERIFIED: FORMAT THEM, NEVER CHANGE THEM",
+            "- The team has verified every answer, explanation and step of the file's solutions. For every question "
+            "they cover, your only job is the format: print the file's words exactly, in the file's order.",
+            "- ans: the file's final answer, word for word. blocks: every explanation point, step and line of "
+            "working the file gives, word for word, each number, sign and unit as the file writes it.",
+            "- Never add a word: no labels, headings or subheads of your own (no \"Definition:\", \"Reason:\", "
+            "\"Example:\", \"Why not\", \"Given:\", \"Formula:\"), no summary, no extra step, no diagram the file does "
+            "not draw. Never leave out, shorten, merge, reorder or reword anything. Never correct the file, even "
+            "where you think it is wrong: put that in \"doubts\" instead.",
+            "- The format is yours to choose: a lead-in phrase the file itself ends with \":\" becomes that bullet's "
+            "label (copied exactly), else the bullet's label is empty; the file's numbered working becomes steps; a "
+            "displayed formula becomes an equation block; a table stays a table; formulas and maths use the "
+            "notation below.",
+            "- These rules win over every rule above for the questions the file solves: the label, subhead, MCQ "
+            "(\"Reason\", \"Why not\"), numerical (\"Given\", \"Formula\", \"Substitution\"), LENGTH and FACTS rules "
+            "apply only to a question the file does not solve, which you answer yourself.",
+        ]
+    elif key_words:
         lines += [
             "",
             f"THE UPLOADED {key_words.upper()}: FOLLOW IT EXACTLY",
@@ -627,9 +647,12 @@ class _Request:
     key: dict | None
     sources: dict
     files: list                 # the uploads' AI parts, made once
+    note: str = ""              # more words for this asking (the verified answers asked again)
 
     def ask(self, kind: str, group: list[dict]) -> dict:
         parts = _parts(self.files, self.sources, self.key, group)
+        if self.note:
+            parts.append({"text": self.note})
         return self.session.json(kind, self.models, self.system, parts, schema())
 
 
@@ -916,12 +939,87 @@ def write(get_session, models: list[str], paper: dict, key: dict | None, sources
             continue
         saved[n] = found
         say(f"Reusing answers for questions {numbers_words(batch.numbers())} from the previous attempt")
+    requests: list = []
+
+    def request() -> _Request:
+        if not requests:
+            requests.append(_Request(get_session(), list(models or []), system_text, paper, key, sources,
+                                     _file_parts(sources)))
+        return requests[0]
+
     if todo:
-        request = _Request(get_session(), list(models or []), system_text, paper, key, sources, _file_parts(sources))
-        saved.update(_ask_all(request, todo, say))
+        saved.update(_ask_all(request(), todo, say))
     entries, doubts = {}, []
     for n in sorted(saved):
         for entry in saved[n]["questions"]:
             entries[number_key(entry["number"])] = entry
         doubts += [d for d in saved[n].get("doubts") or [] if isinstance(d, dict)]
-    return checked(assemble(paper, entries, key, sources, doubts))
+    entries, kept = _verified(request, paper, key, entries, folder, system_text, say)
+    copy = checked(assemble(paper, entries, key, sources, doubts))
+    copy["exact"] = kept
+    return copy
+
+
+# --------------------------------------------------------------------------- 6 verified words kept
+EXACT = "answers-exact.json"
+EXACT_NOTE = ("These questions were answered before, but the answer changed the file's verified words. Write them "
+              "again: the file's words exactly, only arranged in the format. What changed:\n{changes}")
+
+
+def _verified(request, paper: dict, key: dict | None, entries: dict, folder: Path, system_text: str,
+              say) -> tuple[dict, dict]:
+    """(entries, what was done) - every answer the file solves keeps the file's words exactly: a changed
+    one is asked once more, then printed from the file itself (exact.py)."""
+    language = language_of(paper)
+    kept = {"checked": [], "asked_again": [], "from_file": []}
+    changed = []
+    for question in paper.get("questions") or []:
+        found = exact.applies(key, question["number"])
+        entry = entries.get(number_key(question["number"]))
+        if not found or entry is None:
+            continue
+        kept["checked"].append(str(question["number"]))
+        missing, added = exact.differences(entry, found)
+        if missing or added:
+            changed.append((question, found, exact.problem_words(missing, added)))
+    if not changed:
+        return entries, kept
+    note = EXACT_NOTE.format(changes="\n".join(f"Q.{q['number']}: {words}" for q, _found, words in changed))
+    ident = _hash({"system": _hash(system_text), "paper": _hash(paper), "key": _hash(key), "note": note})
+    path = Path(folder) / EXACT
+    try:
+        again = json.loads(path.read_text(encoding="utf-8"))
+        again = again if again.get("identity") == ident else None
+    except (OSError, ValueError, AttributeError):
+        again = None
+    if again is None:
+        say(f"Asking again for {len(changed)} answer(s) that changed the file's words")
+        group = [q for q, _found, _words in changed]
+        found_entries: dict = {}
+        try:
+            for start in range(0, len(group), 6):
+                part = group[start:start + 6]
+                more, _doubts = _asked(_with_note(request(), note), "answers again", part)
+                found_entries.update(more)
+        except AIError as exc:
+            if exc.code in ("budget", "sign_in"):
+                raise
+        again = {"identity": ident, "questions": list(found_entries.values())}
+        path.write_text(json.dumps(again, ensure_ascii=False, indent=1), encoding="utf-8")
+    redone = {number_key(e.get("number")): e for e in again.get("questions") or [] if isinstance(e, dict)}
+    for question, found, _words in changed:
+        number = number_key(question["number"])
+        entry = redone.get(number)
+        if entry is not None and exact.differences(entry, found) == ([], []):
+            entries[number] = entry
+            kept["asked_again"].append(str(question["number"]))
+        else:
+            entries[number] = exact.from_key(entries[number], question, found, language)
+            kept["from_file"].append(str(question["number"]))
+    return entries, kept
+
+
+def _with_note(request: _Request, note: str) -> _Request:
+    from dataclasses import replace
+
+    return replace(request, note=note)

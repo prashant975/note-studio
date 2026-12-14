@@ -47,7 +47,7 @@ def _prepare() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app):
-    from . import job_queue, make_service, models, signin, update_delivery
+    from . import job_queue, make_service, models, signin, team_record, update_delivery
 
     _prepare()
     db.recover()                  # runs left running are stopped; the queue holds if anything waits
@@ -56,9 +56,11 @@ async def _lifespan(_app):
     signin.warm()
     job_queue.start_pump()
     update_delivery.start_poller()
+    team_record.start()           # NoteCraft data: finished runs to the team sheet
     try:
         yield
     finally:
+        team_record.stop()
         update_delivery.stop_poller()
         from . import engine_host
         engine_host.stop_all()

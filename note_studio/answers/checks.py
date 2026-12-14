@@ -1,4 +1,4 @@
-"""Stage "qc" for the answer copy: free local checks, then one PW AI re-check.
+"""Free checks of the answer copy (the PW AI checks are concise notes' own: coverage.py, final_check.py).
 
     tidy     safe automatic fixes, each named in plain words: a hyphen used as a minus sign
              before a number -> "−"; stray spaces ("· 10" in a hydrate, a space before , ; : ),
@@ -6,14 +6,12 @@
              plain (H2O) -> its markup (H_2O); "2 NaCl" -> "2NaCl" in an equation line (NCERT)
     local    findings {"check", "result": ok | attention | advice, "detail"}: every question
              and part answered (Main and OR both), MCQ letters and texts, agreement with the
-             key, length by marks, formulas written plain, chemical equations balanced
-             (chem.py), diagrams where asked, the Ans repeated in the explanation, the doubts
-    review   one PW AI call ("answer check"): the paper and the copy's MCQ, assertion-reason,
-             very-short and numerical answers. PW AI solves them again on its own and lists
-             corrections; one is applied only where the key does not cover the question (the
-             key is followed exactly), otherwise it becomes a key doubt. Saved in check.json
-             and reused by Try again. A failed check is reported, never fatal (a spent budget
-             or a refused sign-in still stops the run). review() changes ``copy`` in place.
+             key, length by marks (not for the file's verified working), formulas written plain,
+             chemical equations balanced (chem.py), diagrams where asked, the Ans repeated in the
+             explanation, the doubts
+
+The PW AI re-check that solved short answers again (review(), check.json) was removed on 14 Dec
+2026: it passed a copy that had lost 29 of its 30 questions, and the team's files are verified.
 
 Text inside maths tags ([[MATH_INLINE: …]]) is never changed or counted as a formula.
 """
@@ -21,13 +19,10 @@ from __future__ import annotations
 
 import copy as copying
 import functools
-import hashlib
-import json
 import re
 from difflib import SequenceMatcher
-from pathlib import Path
 
-from . import answer, chem, model
+from . import answer, chem, exact, model
 
 OPTION_KINDS = answer.OPTION_KINDS
 REVIEW_KINDS = ("mcq", "assertion_reason", "very_short", "numerical")
@@ -469,12 +464,12 @@ def _question_length(question: dict, paper_question: dict) -> tuple[int, float] 
     return longest, answer.marks_of(paper_question)
 
 
-def _length(paper: dict, copied: dict) -> list[dict]:
+def _length(paper: dict, copied: dict, key: dict | None = None) -> list[dict]:
     long = []
     for question in paper.get("questions") or []:
         found = copied.get(answer.number_key(question.get("number")))
-        if found is None:
-            continue
+        if found is None or exact.applies(key, question.get("number")):
+            continue                     # the file's verified working: its own length, never shortened
         measured = _question_length(found, question)
         if not measured or not measured[1]:
             continue
@@ -572,7 +567,7 @@ def local(paper: dict, key: dict | None, copy: dict) -> list[dict]:
     findings += _parts(paper, copied)
     findings += _mcq(paper, copied)
     findings += _key_agreement(paper, key, copied)
-    findings += _length(paper, copied)
+    findings += _length(paper, copied, key)
     findings += _formulas(copied)
     findings += _equations(copied)
     findings += _diagrams(paper, copied)
@@ -581,169 +576,3 @@ def local(paper: dict, key: dict | None, copy: dict) -> list[dict]:
     return findings
 
 
-# --------------------------------------------------------------------------- the PW AI re-check
-def review_system(paper: dict) -> str:
-    board = str(paper.get("board") or "").strip() or "school board"
-    return (
-        f"You are a senior {board} examiner. Solve each listed question of this question paper yourself, on your "
-        "own, from the paper: read the question, its options, figure and data there. Do not trust the copy's "
-        "answer: work out your own answer first, then compare.\n"
-        "List only answers in the copy that are wrong: a wrong option, a wrong value, unit or sign, or a wrong fact. "
-        "For each give: number (as listed); field \"ans\"; old: the copy's answer line exactly as listed; new: the "
-        "corrected line in the same form and language (an MCQ: the option letter in brackets and the option's text; "
-        "a numerical: the value with its unit and sign; keep a \"Main:\" or \"OR:\" prefix); reason: one sentence a "
-        "teacher would accept, based on NCERT.\n"
-        "Do not list an answer that is right but worded differently, and never list style or length. When you are "
-        "not sure the copy is wrong, do not list it. An empty list is a good answer."
-    )
-
-
-def review_schema() -> dict:
-    return {"type": "object", "properties": {"corrections": {"type": "array", "items": {
-        "type": "object", "properties": {"number": {"type": "string"}, "field": {"type": "string"},
-                                         "old": {"type": "string"}, "new": {"type": "string"},
-                                         "reason": {"type": "string"}},
-        "required": ["number", "field", "old", "new", "reason"]}}}, "required": ["corrections"]}
-
-
-def _options_text(options: list) -> str:
-    return "; ".join(f"({answer.letter_key(o.get('letter'))}) {o.get('text') or ''}" for o in options or [])
-
-
-def review_text(paper: dict, copy: dict) -> tuple[str, list[str]]:
-    """The numbered questions the re-check solves, with the copy's answers; and their numbers."""
-    copied = _by_number(copy)
-    shown, numbers = [], []
-    for question in paper.get("questions") or []:
-        found = copied.get(answer.number_key(question.get("number")))
-        if found is None or question.get("kind") not in REVIEW_KINDS:
-            continue
-        number = str(question["number"])
-        lines = [f"Q.{number} [{question.get('kind')}, {found.get('marks') or model.marks_text(question.get('marks'))}]",
-                 f"Question: {question.get('text') or '(read it in the paper)'}"]
-        if question.get("options"):
-            lines.append(f"Options: {_options_text(question['options'])}")
-        if question.get("or"):
-            lines.append(f"OR question: {(question['or'] or {}).get('text') or '(read it in the paper)'}")
-            if (question["or"] or {}).get("options"):
-                lines.append(f"OR options: {_options_text(question['or']['options'])}")
-        lines.append("The copy's answer lines:")
-        lines += [f"- {line}" for line in found.get("ans") or []]
-        lines += [f"- final line: {b.get('text')}" for b in found.get("blocks") or [] if b.get("type") == "final"]
-        shown.append("\n".join(lines))
-        numbers.append(number)
-    return "\n\n".join(shown), numbers
-
-
-def _find_line(lines: list[str], old: str) -> int | None:
-    old = " ".join(str(old or "").split())
-    if not old:
-        return None
-    for test in (lambda line: line == old, lambda line: answer.split_choice(line)[1] == answer.split_choice(old)[1],
-                 lambda line: _normal(answer.split_choice(line)[1]) == _normal(answer.split_choice(old)[1])):
-        found = [i for i, line in enumerate(lines) if test(" ".join(str(line).split()))]
-        if len(found) == 1:
-            return found[0]
-    return None
-
-
-def _apply(found: dict, key: dict | None, copy: dict, outcome: dict) -> None:
-    copied = _by_number(copy)
-    for fix in (found or {}).get("corrections") or []:
-        if not isinstance(fix, dict):
-            continue
-        entry = {"number": str(fix.get("number") or "").strip(), "field": str(fix.get("field") or "ans").strip(),
-                 "old": " ".join(str(fix.get("old") or "").split()), "new": " ".join(str(fix.get("new") or "").split()),
-                 "reason": " ".join(str(fix.get("reason") or "").split())}
-        question = copied.get(answer.number_key(entry["number"]))
-        if question is None or entry["field"] != "ans" or not entry["new"] or entry["new"] == entry["old"]:
-            outcome["skipped"].append(entry)
-            continue
-        entry["number"] = str(question.get("number"))
-        if answer.key_answer(key, entry["number"]):
-            reason = f" ({entry['reason']})" if entry["reason"] else ""
-            outcome["key_doubts"].append({"number": entry["number"], "doubt": f"PW AI's second check gives "
-                                          f"\"{entry['new']}\"{reason}."})
-            continue
-        index = _find_line(question.get("ans") or [], entry["old"])
-        if index is None:
-            outcome["skipped"].append(entry)
-            continue
-        line = question["ans"][index]
-        which, rest = answer.split_choice(line)
-        prefix = line[:len(line) - len(rest)] if which else ""
-        question["ans"][index] = prefix + answer.split_choice(entry["new"])[1]
-        outcome["applied"].append(entry)
-
-
-def _identity(**parts) -> str:
-    payload = json.dumps({"revision": model.REVISION, **parts}, sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def review(get_session, models: list[str], paper: dict, key: dict | None, copy: dict, sources: dict, *,
-           folder: Path, say) -> dict:
-    """PW AI solves the copy's short-answer questions again; corrections applied to ``copy`` in
-    place where the key does not cover the question. Returns {"done", "applied", "skipped",
-    "key_doubts", "problem", "reused"}."""
-    from ..typeset import ai
-
-    outcome = {"done": True, "applied": [], "skipped": [], "key_doubts": [], "problem": "", "reused": False}
-    text, numbers = review_text(paper, copy)
-    if not numbers:
-        return outcome
-    system_text = review_system(paper)
-    identity = _identity(system=system_text, text=text, paper=paper)
-    saved = Path(folder) / "check.json"
-    try:
-        stored = json.loads(saved.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        stored = {}
-    found = stored.get("found") if isinstance(stored, dict) and stored.get("identity") == identity else None
-    if isinstance(found, dict):
-        outcome["reused"] = True
-        say("Reusing the second check of the answers from the previous attempt")
-    else:
-        say(f"Second check: PW AI solves {len(numbers)} short and numerical answers again on its own")
-        session = get_session()
-        parts = list(sources["paper"].ai_parts()) + [{"text": "Solve these questions and compare:\n\n" + text}]
-        try:
-            found = session.json("answer check", models, system_text, parts, review_schema(), max_tokens=20000)
-        except ai.AIError as problem:
-            if problem.code in ("budget", "sign_in"):
-                raise
-            outcome.update(done=False, problem=f"The second check could not be made: {problem}")
-            return outcome
-        Path(folder).mkdir(parents=True, exist_ok=True)
-        saved.write_text(json.dumps({"identity": identity, "found": found}, ensure_ascii=False, indent=1),
-                         encoding="utf-8")
-    _apply(found, key, copy, outcome)
-    return outcome
-
-
-def review_findings(outcome: dict) -> list[dict]:
-    """The re-check as report findings (for the engine's report)."""
-    if not outcome:
-        return []
-    if not outcome.get("done"):
-        return [{"check": "Second check by PW AI", "result": "attention",
-                 "detail": outcome.get("problem") or "The second check was not made."}]
-    findings = []
-    applied = outcome.get("applied") or []
-    if applied:
-        changes = "; ".join(f"Q.{a['number']}: \"{a['old']}\" → \"{a['new']}\"" + (f" ({a['reason']})" if a["reason"] else "")
-                            for a in applied)
-        findings.append({"check": "Second check by PW AI", "result": "attention",
-                         "detail": f"Answer lines corrected: {changes}. Read these explanations: they were written for "
-                                   "the old answer."})
-    else:
-        findings.append({"check": "Second check by PW AI", "result": "ok",
-                         "detail": "PW AI solved the short and numerical answers again and found nothing to correct."})
-    skipped = outcome.get("skipped") or []
-    if skipped:
-        findings.append({"check": "Second check: corrections not placed", "result": "advice",
-                         "detail": "; ".join(f"Q.{s['number'] or '?'}: \"{s['old']}\" → \"{s['new']}\"" for s in skipped)})
-    for doubt in outcome.get("key_doubts") or []:
-        findings.append({"check": "Answer key doubt", "result": "attention",
-                         "detail": f"Q.{doubt['number']}: {doubt['doubt']} The copy's answer is printed as in the key."})
-    return findings
