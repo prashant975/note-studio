@@ -57,6 +57,10 @@ _COEF_SPACE = re.compile(r"(?<![\w^_{}.·/−-])(\d+(?:\.\d+)?|\d*½)[ \t]+(?=[A
 _REACTION = re.compile(r"→|⟶|⇌|->")
 _LABELS = re.compile(r"\(\s*([^\s()]{1,4})\s*\)")
 _OWN_NUMBER = re.compile(r"^\s*\d{1,3}\s*(?=\()")
+_LEAD_LABEL = re.compile(r"^\s*(?:[•●▪◦‣∙·*]\s*)?([ivxIVX]{1,5}|[A-Za-z]|\d{1,2})[.)](?=\s)")
+# "(A) I. Correct Option: ..." - a part of a part at the start of its line (row 54, 15 Dec 2026)
+_LEAD_PAIR = re.compile(r"^\s*(?:[•●▪◦‣∙·*]\s*)?\(\s*([A-Za-z]|[ivxIVX]{1,5})\s*\)\s*([ivxIVX]{1,5}|[A-Za-z])[.)](?=\s)")
+_FIRST_PIECE = {"a", "i", "1", "क"}
 _SCI = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:×|x|\*|\\times)\s*10\s*\^\s*\{?\s*(-?\d+)\s*\}?")
 _NUMBER = re.compile(r"(?<![\d.\w])-?\d+(?:\.\d+)?")
 _SUP_RUN = re.compile(r"[⁰¹²³⁴-⁹⁻]+")
@@ -298,6 +302,11 @@ def _labels_found(question: dict) -> set[str]:
         if block.get("type") in ("subhead", "step", "bullet"):
             texts += [str(block.get(k) or "") for k in ("marker", "label", "text") if k != "text" or block.get("type") == "subhead"]
     found = {answer.letter_key(m.group(1)) for text in texts for m in _LABELS.finditer(text)}
+    # A part the file labels at the start of its line, "II. Correct option: …" (row 54, 15 Dec 2026)
+    lines = texts + [str(block.get("text") or "") for block in question.get("blocks") or []
+                     if block.get("type") in ("subhead", "step", "bullet")]
+    found |= {answer.letter_key(m.group(1)) for text in lines for m in [_LEAD_LABEL.match(text)] if m}
+    found |= {answer.letter_key(m.group(1) + m.group(2)) for text in lines for m in [_LEAD_PAIR.match(text)] if m}
     for text in texts:
         letter, _ = answer.option_letter(answer.split_choice(text)[1])
         if letter:
@@ -308,12 +317,22 @@ def _labels_found(question: dict) -> set[str]:
 def _label_answered(label: str, have: set[str]) -> bool:
     if answer.letter_key(label) in have:
         return True
-    # A part of a part, "(क)(a)": the copy prints its two labels apart, "(क)" then "(a)".
+    # A part of a part, "(क)(a)": the copy prints its two labels apart, "(क)" then "(a)". The first inner
+    # part is often printed under its outer label alone: "6.(क)" then the advert, then "(क) (b)" (row 13).
     pieces = [answer.letter_key(piece) for piece in _LABELS.findall(label)]
-    return len(pieces) >= 2 and all(piece in have for piece in pieces)
+    if len(pieces) < 2 or pieces[0] not in have:
+        return False
+    return all(piece in have for piece in pieces[1:]) or pieces[-1] in _FIRST_PIECE
 
 
-def _parts(paper: dict, copied: dict) -> list[dict]:
+def _as_choices(found: dict) -> bool:
+    """Does the copy answer this question as two choices, a "Main: …" line and an "OR: …" line?"""
+    lines = [str(line or "").lstrip() for line in found.get("ans") or []]
+    return any(any(line.startswith(main) for line in lines) and any(line.startswith(other) for line in lines)
+               for main, other in set(answer.CHOICE_WORDS.values()))
+
+
+def _parts(paper: dict, copied: dict, solved: dict | None = None) -> list[dict]:
     asked = [q for q in paper.get("questions") or [] if len(q.get("parts") or []) >= 2 and q.get("kind") not in OPTION_KINDS]
     if not asked:
         return []
@@ -327,6 +346,15 @@ def _parts(paper: dict, copied: dict) -> list[dict]:
         # A part a file labels with its question's number ("10 (a)") is answered under "(a)".
         labels = [_OWN_NUMBER.sub("", label) for label in labels]
         missing = [label for label in labels if label and not _label_answered(label, have)]
+        if missing and len([label for label in labels if label]) == 2 and _as_choices(found):
+            continue          # two parts printed as the question's two choices, Main and OR (row 54, 15 Dec 2026)
+        if missing and question.get("choose") and solved and question.get("number") in solved:
+            # "write on any one topic": the copy answers every part when PW AI writes it, but a solutions
+            # file answers the topics it chose, and the others are not its to give (row 20, 15 Dec 2026).
+            # Only a question with fewer of its choices answered than it asks for is short.
+            answered = len([label for label in labels if label]) - len(missing)
+            if answered >= max(1, int(question.get("choose_count") or 0)):
+                continue
         if missing:
             shown = ", ".join(f"({answer.letter_key(m)})" for m in missing)
             if question.get("choose"):
@@ -527,7 +555,9 @@ def _equations(copied: dict) -> list[dict]:
 
 
 def _diagrams(paper: dict, copied: dict) -> list[dict]:
-    asked = [q for q in paper.get("questions") or [] if q.get("asks_diagram")]
+    # A question whose solution the file prints without a diagram is answered as the file answers it
+    # ("file_draws", typed.complete); the note is for a diagram the copy lost, not one the file never drew.
+    asked = [q for q in paper.get("questions") or [] if q.get("asks_diagram") and q.get("file_draws") is not False]
     if not asked:
         return []
     problems = []
@@ -575,7 +605,7 @@ def local(paper: dict, key: dict | None, copy: dict) -> list[dict]:
     findings = []
     findings += _coverage(paper, copied)
     findings += _choices(paper, copied)
-    findings += _parts(paper, copied)
+    findings += _parts(paper, copied, (key or {}).get("answers") if isinstance(key, dict) else None)
     findings += _mcq(paper, copied)
     findings += _key_agreement(paper, key, copied)
     findings += _length(paper, copied, key)

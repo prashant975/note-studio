@@ -533,6 +533,56 @@ def test_a_part_labelled_with_its_questions_number_is_found_under_its_letter(wri
     # Run 46 (a Hindi paper): a part of a part, "(क)(a)", is answered under "(क)" and "(a)" printed apart.
     assert checks._label_answered("(क)(a)", {"क", "a", "b"}) and checks._label_answered("(a)", {"a"})
     assert not checks._label_answered("(ख)(a)", {"क", "a", "b"}) and not checks._label_answered("(c)", {"a"})
+    # Row 54: parts I to VIII answered on lines that open with "I.", "II." … (no brackets)
+    lines = {"ans": [], "blocks": [{"type": "bullet", "text": f"{label}. The answer to part {label}."}
+                                   for label in ("I", "II", "III", "IV")]}
+    assert checks._labels_found(lines) >= {"i", "ii", "iii", "iv"}
+    assert "v" not in checks._labels_found(lines)
+
+
+def test_parts_answered_as_a_i_numbered_lines_and_a_first_inner_part_under_its_outer_label_are_found():
+    """15 Dec 2026, all answered in the copies: row 54 "(A) I. Correct Option: …", row 53 "1. On his return …"
+    for parts (1) to (10), row 13 "6.(क)" then the first advert with no "(a)", then "(क) (b)"."""
+    pairs = {"ans": ["(A) I. Correct Option: (C) conflicted.", "(B) IV. Explanation: Oop guesses they are hats."],
+             "blocks": []}
+    assert {"ai", "biv"} <= checks._labels_found(pairs)
+    numbered = {"ans": [f"{n}. A sentence rewritten." for n in range(1, 11)], "blocks": []}
+    assert {str(n) for n in range(1, 11)} <= checks._labels_found(numbered)
+    assert checks._label_answered("(क)(a)", {"क", "b"}) and not checks._label_answered("(क)(b)", {"क"})
+    assert not checks._label_answered("(ख)(a)", {"क", "b"})
+
+
+def test_a_choice_the_solutions_file_answers_is_enough_but_pw_ai_must_answer_every_part(written):
+    """Row 20 (15 Dec 2026): "write on any one topic" - the solutions file answers one topic, and the copy
+    cannot give the others without words the file never printed."""
+    paper = _paper()
+    paper["questions"][3].update(choose="Attempt any four of (a) to (e)",
+                                 parts=[{"label": f"({x})", "text": "", "marks": 1} for x in "abcde"])
+    solved = {"answers": {"4": {"answer": "From the file."}}}
+    assert _results(checks.local(paper, solved, written))["Every part answered"]["result"] == "ok"
+    assert _results(checks.local(paper, None, written))["Every part answered"]["result"] == "attention"
+
+
+def test_two_parts_printed_as_the_questions_two_choices_are_both_answered():
+    """Row 54 (15 Dec 2026): Q.10's parts I and II are its two choices, printed "Main: …" and "OR: …"."""
+    paper = {"questions": [{"number": "10", "kind": "long", "parts": [{"label": "I"}, {"label": "II"}]}]}
+    as_choices = {"10": {"number": "10", "ans": ["Main: Both poems explore creatures.", "OR: Both works reflect."]}}
+    assert checks._parts(paper, as_choices) == [{"check": "Every part answered", "result": "ok",
+                                                 "detail": "Every part of the 1 questions with parts is answered."}]
+    one_line = {"10": {"number": "10", "ans": ["Both poems explore creatures."]}}
+    assert checks._parts(paper, one_line)[0]["result"] == "attention"
+
+
+def test_a_diagram_the_file_itself_never_draws_is_no_diagram_the_copy_lost(written):
+    """Row 41 (15 Dec 2026): Q.5(iv) asks for a histogram that the solutions file only describes."""
+    paper = _paper()
+    asked = next(q for q in paper["questions"] if q.get("asks_diagram"))
+    copied = checks._by_number(written)
+    entry = copied[answer.number_key(asked["number"])]
+    entry["blocks"] = [b for b in entry.get("blocks") or [] if b.get("type") != "figure"]
+    assert _results(checks._diagrams(paper, copied))["Diagrams where the question asks"]["result"] == "attention"
+    asked["file_draws"] = False
+    assert checks._diagrams(paper, copied) == []
 
 
 # --------------------------------------------------------------------------- chem.balance

@@ -438,9 +438,16 @@ def upload(g: Google, path: Path, mime: str, parent: str, paper_id: str) -> str:
     return made.get("webViewLink") or f"https://drive.google.com/file/d/{made['id']}/view"
 
 
+# Notes about the file, not the copy: the copy prints the marks the file prints, and a solutions file often
+# prints none, or a paper lets students choose questions (15 Dec 2026: 27 of the 40 rows marked "needs a
+# look" said only this). They stay on the run's page; the sheet's Problem column is what a person must fix.
+NOT_THE_COPY = ("Marks", "Part marks")
+
+
 def problems(report: dict) -> list[str]:
     return [f"{c['check']}: {c.get('detail', '')}".strip(": ") for c in report.get("checks") or []
-            if isinstance(c, dict) and c.get("result") not in ("ok", "advice", "info", None, "")]
+            if isinstance(c, dict) and c.get("result") not in ("ok", "advice", "info", None, "")
+            and c.get("check") not in NOT_THE_COPY]
 
 
 def deliver(g: Google, options: dict, result, say) -> dict:
@@ -462,9 +469,8 @@ def deliver(g: Google, options: dict, result, say) -> dict:
         links = {"word": upload(g, word, DOCX_MIME, where, sheet["paper_id"])} if word else {}
         if pdf:
             links["pdf"] = upload(g, pdf, PDF_MIME, where, sheet["paper_id"])
-        passed = result.report.get("verdict") == "passed"
-        refused = mark(g, sheet, DONE if passed else LOOK, "" if passed else " | ".join(problems(result.report)),
-                       links)
+        found = [] if result.report.get("verdict") == "passed" else problems(result.report)
+        refused = mark(g, sheet, LOOK if found else DONE, " | ".join(found), links)
         if refused:
             return {"problem": f"Saved in Drive, but its links were {refused}.", "links": links}
         if not pdf:

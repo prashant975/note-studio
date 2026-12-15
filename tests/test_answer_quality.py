@@ -330,13 +330,14 @@ def test_the_file_s_lines_are_set_by_the_dot_number_or_label_they_are_printed_wi
     assert exact.differences(made, found) == ([], [])
 
 
-def test_an_answer_pw_ai_wrote_from_a_solution_is_asked_again_then_printed_from_the_file(tmp_path, monkeypatch):
-    # A solution without its final answer line is written by PW AI; its words are still the file's.
+def test_an_answer_pw_ai_wrote_from_a_solution_is_printed_from_the_file_with_no_second_asking(tmp_path, monkeypatch):
+    # A solution without its final answer line is written by PW AI; its words are still the file's. A
+    # reworded answer is printed from the file at once: row 24 (15 Dec 2026) asked PW AI again for 18
+    # answers, 6 at a time, for over twenty minutes, and printed them from the file in the end anyway.
     monkeypatch.setitem(KEY["answers"], "1", {**KEY["answers"]["1"], "answer": ""})
-    copy, session = _write(tmp_path, [REWORDED, REWORDED])
-    assert [c["kind"] for c in session.calls] == ["answers A", "answers again"]
+    copy, session = _write(tmp_path, [REWORDED])
+    assert [c["kind"] for c in session.calls] == ["answers A"]
     assert "THE FILE'S SOLUTIONS ARE VERIFIED: FORMAT THEM, NEVER CHANGE THEM" in session.calls[0]["system"]
-    assert 'Q.1: added "' in session.calls[1]["text"] and '"definition"' in session.calls[1]["text"]
     assert copy["exact"] == {"checked": ["1"], "asked_again": [], "from_file": ["1"], "formatted": []}
     [question] = model.copy_questions(copy)
     assert question["blocks"][0]["label"] == "Cyclic Unsaturated Hydrocarbon:"
@@ -378,6 +379,56 @@ def test_concise_notes_local_findings_run_on_the_printed_pdf():
     assert any(f["detail"].startswith("Chemistry at /sections/0/questions/0/blocks/0/text") for f in found)
 
 
+def test_the_free_check_reports_changed_words_only_in_what_the_copy_prints():
+    # row 4, 15 Dec 2026: PW AI's guess of a solutions file's question words was reported, though the copy never
+    # prints a question's words; row 16: an answer holding the file's map named what the map's key shows.
+    said = {n: f"alpha{n} beta{n} gamma{n} delta{n} epsilon{n} zeta{n} theta{n} kappa{n} lambda{n} sigma{n} "
+               f"omega{n} tau{n} " * 2 for n in range(1, 11)}
+    text = "=== Page 1 ===\n" + "\n".join(f"Question {n}\n{said[n]}" for n in range(1, 11))
+    source = type("S", (), {"text": text, "pages": 1})()
+    questions = [{"number": str(n), "page": 1, "text": ""} for n in range(1, 11)]
+    questions[0]["text"] = "Describe the orchard harvest window clearly"           # guessed question words
+    answers = {str(n): {"answer": said[n]} for n in range(1, 11)}
+    answers["2"] = {"answer": said[2] + " mangrove estuary lagoon delta", "figures": [{"file": "paper"}]}
+    answers["3"] = {"answer": said[3] + " invented reasons nobody printed anywhere"}
+    answers["4"] = {"answer": said[4] + " alpha4beta"}                                # glued to a longer file word
+    found = coverage.free_check(source, {"questions": questions}, {"file": "paper", "answers": answers})
+    assert found and found["free"] and [i["number"] for i in found["issues"]] == ["3"]
+    assert "invented" in found["issues"][0]["detail"]
+
+
+def test_a_saved_free_check_is_made_again_with_todays_rules(tmp_path):
+    # row 4, 15 Dec 2026: Try again reused the old free check, whose notes were about question words the copy
+    # never prints. A check made from the file's text costs nothing, so it is made again.
+    said = {n: " ".join(f"word{n}x{k}" for k in range(30)) for n in range(1, 11)}
+    text = "=== Page 1 ===\n" + "\n".join(f"Question {n}\n{said[n]}" for n in range(1, 11))
+    source = type("S", (), {"text": text, "pages": 1, "sha256": "f"})()
+    found = {"questions": [{"number": str(n), "page": 1, "text": ""} for n in range(1, 11)]}
+    key = {"file": "paper", "answers": {str(n): {"answer": said[n]} for n in range(1, 11)}}
+    stale = {"done": True, "free": True, "problem": "", "reviewed_pages": [1], "unreadable_pages": [], "share": 1,
+             "issues": [{"page": 1, "kind": "source_mismatch", "number": "1", "detail": "words the file does not print: x"}]}
+    (tmp_path / coverage.CACHE).write_text(json.dumps({"version": coverage.VERSION, "review": stale, "repaired": [],
+                                                       "identity": coverage._identity(source, found, key)}), "utf-8")
+    never = Session(lambda kind, text: pytest.fail("a free check asks PW AI nothing"))
+    _found, _key, checks = coverage.ensure(lambda: never, ["m"], source, None, found, key, language="auto",
+                                           rules="", folder=tmp_path, say=lambda *a: None)
+    check = next(c for c in checks if c["check"] == "Reading checked against the file's own text")
+    assert check["result"] == "ok" and not never.calls
+
+
+def test_a_missing_character_pw_ai_reports_on_a_page_that_has_none_is_not_kept():
+    note = {"page": 1, "kind": "rendering", "detail": "Missing glyph in 'high-value'"}
+    import pymupdf
+
+    assert final_check._no_bad_glyph(note, pdf_of(["A high-value answer"]))
+    with pymupdf.open() as document:                  # a page that prints an empty box where a character was
+        document.new_page().insert_text((72, 72), "A high□value answer", fontname="china-s")
+        boxed = document.tobytes()
+    assert not final_check._no_bad_glyph(note, boxed)
+    assert not final_check._no_bad_glyph({**note, "detail": "Fraction overlaps the text"}, pdf_of(["A high-value"]))
+    assert not final_check._no_bad_glyph(note, b"not a pdf")
+
+
 def test_the_final_check_prints_one_correction_again_and_checks_it_again(tmp_path):
     copy = _copy(["Water boils at 100 circtextC."])
     first = tmp_path / "copy.pdf"
@@ -410,6 +461,26 @@ def test_the_final_check_prints_one_correction_again_and_checks_it_again(tmp_pat
     assert not again.calls
 
 
+def test_a_copy_whose_words_are_the_same_but_print_differently_is_checked_again(tmp_path):
+    # row 41, 15 Dec 2026: a new version printed "\textpi" as π; the copy's words were the same, so the old
+    # review's "extpi" was reused for a page that no longer has it.
+    copy = _copy(["Area = \\textpi r squared."])
+    old = tmp_path / "old.pdf"
+    old.write_bytes(pdf_of(["Q.1 Benzene Area = extpi r squared."]))
+    first = Session(lambda kind, text: {"reviewed_pages": [1], "unreadable_pages": [], "edits": [], "issues": [
+        {"page": 1, "kind": "formula_render", "detail": "extpi printed"}]})
+    outcome = final_check.run(lambda: first, ["m"], copy, old, lambda c: None, folder=tmp_path, say=lambda *a: None)
+    assert outcome["blocking"] and len(first.calls) == 1
+    new = tmp_path / "new.pdf"
+    new.write_bytes(pdf_of(["Q.1 Benzene Area = pi r squared."]))
+    second = Session(lambda kind, text: {"reviewed_pages": [1], "unreadable_pages": [], "edits": [], "issues": []})
+    outcome = final_check.run(lambda: second, ["m"], copy, new, lambda c: None, folder=tmp_path, say=lambda *a: None)
+    assert len(second.calls) == 1 and outcome["verdict"] == "passed" and not outcome["blocking"]
+    same = Session(lambda kind, text: pytest.fail("a copy that prints the same is not checked twice"))
+    final_check.run(lambda: same, ["m"], copy, new, lambda c: None, folder=tmp_path, say=lambda *a: None)
+    assert not same.calls
+
+
 def test_a_final_check_that_did_not_see_every_page_is_said_and_problems_need_attention(tmp_path):
     copy = _copy(["Benzene has six carbon atoms."])
     printed = tmp_path / "copy.pdf"
@@ -429,3 +500,29 @@ def test_a_final_check_that_did_not_see_every_page_is_said_and_problems_need_att
     checks = final_check.findings(outcome)
     assert checks[0]["result"] == "attention" and "page 2: Text runs past the right edge." in checks[0]["detail"]
     assert checks[1]["result"] == "advice" and "the content was not changed" in checks[1]["check"]
+
+
+def test_a_number_that_goes_on_is_no_step_and_a_wrapped_line_is_joined_back():
+    """Row 36 (15 Dec 2026) printed "0." as a step number and then "6990 = …"; row 37 printed
+    "(x + 7)(x −" and, under it, an auto-numbered "3. = 0", where the file wraps one line in two."""
+    block = exact._block("0.6990 = \\frac{E_a}{19.147} ⇒ E_a = 15.62 kJ")
+    assert block["type"] != "step" and block["text"].startswith("0.6990 = ")
+    assert exact._block("12.5 cm is the side")["type"] == "text"
+    assert exact._block("1. Draw a circle of radius 4 cm.") == {"type": "step", "marker": "1.", "label": "",
+                                                                 "text": "Draw a circle of radius 4 cm."}
+    assert exact._block("2) Find x")["marker"] == "2." and exact._block("Step 3: Add them")["marker"] == "3."
+    blocks = exact._point_blocks(["• (xiii) Determinant Equation: 2x^2 + 8x − 42 = 0 ⇒ (x + 7)(x −",
+                                  "3) = 0 ⇒ x = 3, −7.", "• (xiv) Principal Value: π − π/4"])
+    assert [(b["label"], b["text"]) for b in blocks] == [
+        ("(xiii) Determinant Equation:", "2x^2 + 8x − 42 = 0 ⇒ (x + 7)(x − 3) = 0 ⇒ x = 3, −7."),
+        ("(xiv) Principal Value:", "π − π/4")]
+    # a line that ends a sentence, or a numbered step after it, stays its own line
+    assert len(exact._point_blocks(["Given: a = 2.", "So the area is 4."])) == 2
+    assert len(exact._point_blocks(["Use the formula (area of a circle =", "1. Draw it"])) == 2
+
+
+def test_a_text_symbol_written_with_one_backslash_in_the_json_answer_is_kept():
+    """Run 141 (15 Dec 2026): "\\textpi" in PW AI's JSON read as a tab and "extpi", printed "extpi"."""
+    assert ai.loads(r'{"t": "\\frac{\\text{\textpi} R^2}{\\text{\textsum} f_i} \textsurd 3"}')["t"] == \
+        r"\frac{\text{\textpi} R^2}{\text{\textsum} f_i} \textsurd 3"
+    assert ai.loads('{"t": "a\\tb"}')["t"] == "a\tb"                     # a real tab before a word stays one

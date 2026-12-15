@@ -49,7 +49,7 @@ GUIDES = {
             "are printed in its own words, only formatted for the copy. PW AI reads it once; from a typed file the "
             "OR parts, fractions and diagrams are taken from the file itself, so nothing is asked twice and no "
             "question is left out. Every picture of your file, a map or a photograph too, is placed in its own "
-            "answer. The printed PDF gets the same final check as concise notes. Add the question "
+            "answer, and a diagram drawn inside one part, such as Q.3 (iii), in that part. The printed PDF gets the same final check as concise notes. Add the question "
             "paper as well to have the options checked. Other categories can offer it from Settings → Categories.",
             "UPSC notes: paste the class recording link and, if there is one, add the slides. "
             "If Drive's transcript cannot be read, paste its full text under More options to skip audio extraction.",
@@ -88,7 +88,8 @@ GUIDES = {
             "Answer copies from a sheet: on an empty tab press Write the header. Your team fills Board, Class, Subject, "
             "Year and the Drive link of the question paper (and of its solutions, if separate). Paste the Drive folder, "
             "press Check rows (free), then Make answer copies. Each row becomes its own answer copy in the Smart Queue; "
-            "its Word file and PDF are saved under Board / Class / Subject, and the row gets their links and its Status.",
+            "its Word file and PDF are saved under Board / Class / Subject, and the row gets their links and its Status. "
+            "The Problem column lists only what someone must fix in the copy; notes about the file's marks stay on the run page.",
             "Sheets are shared with the old Short Notes app. Every change keeps a backup of the list.",
         ],
     },

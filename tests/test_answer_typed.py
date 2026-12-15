@@ -417,7 +417,7 @@ def test_a_typed_solved_file_is_made_with_one_reading_and_no_other_writing_by_pw
     assert taken and taken[0]["result"] == "ok" and "the diagrams of 1 question" in taken[0]["detail"]
 
 
-def cards_pdf() -> bytes:
+def cards_pdf(numbers=("1", "2", "3")) -> bytes:
     """The team's "Complete Explanations & Answers" layout (15 Dec 2026): every question in a bordered
     card of its own; in the card, above EXPLANATION, a bordered panel with the question's figure - line
     work, or only typed symbols; the answer in a tinted box."""
@@ -458,9 +458,9 @@ def cards_pdf() -> bytes:
         def symbols(box):
             page.insert_text((box.x0 + 190, box.y0 + 40), "H : O : H", fontsize=11)
 
-        after = card(40, 1)
-        after = card(after, 2, triangle)
-        card(after, 3, symbols)
+        after = card(40, numbers[0])
+        after = card(after, numbers[1], triangle)
+        card(after, numbers[2], symbols)
         return document.tobytes()
 
 
@@ -510,3 +510,128 @@ def test_a_saved_reading_loses_the_card_and_the_diagram_of_another_question():
     assert completed["answers"]["2"]["figures"] == [panel] and completed["answers"]["2"]["figure_after"] == [exact.FIRST]
     assert len(completed["answers"]["3"]["figures"]) == 1                    # its own diagram stays
     assert done["figures"] == ["2"] and len(key["answers"]["1"]["figures"]) == 2   # the reading itself is not changed
+
+
+def test_a_reading_that_names_each_part_a_question_gets_the_diagram_drawn_in_that_part():
+    """Rows 6, 30, 31 and 41 (15 Dec 2026): an ICSE solutions file prints "Question 3 (iii)" in a card with its
+    construction drawn in a panel; the reading named the part "3(iii)", and only a question read whole was given
+    the file's diagrams, so the copy had none. A part the file solves with no diagram is marked so."""
+    source = sources.load("paper", "cards.pdf", cards_pdf(("3 (i)", "3 (ii)", "3 (iii)")))
+    numbers = ("3(i)", "3(ii)", "3(iii)")
+    paper = {"questions": [{"number": n, "text": "", "asks_diagram": True, "page": 1} for n in numbers]}
+    key = {"kind": "solutions", "file": "paper", "answers": {
+        n: {"answer": f"The result of question {n.replace('(', ' (')}.",
+            "points": [f"Step {s} of question {n.replace('(', ' (')} is worked out on this line." for s in (1, 2, 3)]}
+        for n in numbers}}
+    found, completed, done = typed.complete(paper, key, source)
+    answers = completed["answers"]
+    assert not answers["3(i)"].get("figures")
+    assert len(answers["3(ii)"]["figures"]) == 1 and answers["3(ii)"]["figure_after"] == [exact.FIRST]
+    assert len(answers["3(iii)"]["figures"]) == 1 and answers["3(iii)"]["figures"][0]["page"] == 1
+    assert {"3(ii)", "3(iii)"} <= set(done["figures"])
+    assert {q["number"]: q.get("file_draws") for q in found["questions"]} == {"3(i)": False, "3(ii)": True,
+                                                                               "3(iii)": True}
+
+
+def test_a_part_label_with_words_after_it_and_another_questions_heading_decide_a_diagrams_part():
+    """Row 52 (15 Dec 2026): "Question 1 (a) The Tempest — Passage (a)" names part (a); a later "Question 3 Dr.
+    A.P.J. Abdul Kalam's …" is no label the reader takes, so a picture after it is no part of question 1's."""
+    assert typed._lead_part("Question 1 (a) The Tempest — Passage (a): Prospero") == "(a)"
+    assert typed._lead_part("Question 2.(i)") == "" and typed._lead_part("Question 4 (iv)") == "(iv)"
+    assert typed._HEADING.match("Question 3 Dr. A.P.J. Abdul Kalam's three visions").group(1) == "3"
+    file = {"figures": [{"page": 1, "box": [1, 2, 3, 4]}] * 2, "or_figures": [], "labels": [],
+            "figure_parts": [(None, "anything"), ("", "the line printed above it.")]}
+    answers = {"2(a)": {"points": ["Something else."]}, "2(b)": {"points": ["Words and the line printed above it."]}}
+    done = {"figures": [], "labels": []}
+    typed._part_figures(file, ["2(a)", "2(b)"], answers, done)
+    assert "figures" not in answers["2(a)"] and answers["2(b)"]["figure_after"] == ["the line printed above it."]
+
+
+def numbered_or_pdf() -> bytes:
+    """A solutions file that numbers its answers "30. (a) …" and prints each choice as "(b) [OR] …" (row 55)."""
+    import pymupdf
+
+    with pymupdf.open() as document:
+        page = document.new_page()
+        y = 50
+        lines = ["SECTION C (SOLUTION KEY)"]
+        for n in range(1, 9):
+            lines.append(f"{n}. (a) Answer & Explanation: The main answer of question {n}, word for word.")
+            lines.append(f"Some more words that explain question {n} in full.")
+            if n in (3, 5):
+                lines += [f"(b) [OR] Answer & Explanation: The other choice of question {n},",
+                          "printed over two lines of the file."]
+                if n == 5:
+                    lines.append("Figure for Q.5(a): the caption of the first choice's figure.")
+        for line in lines:
+            page.insert_text((60, y), line, fontsize=10)
+            y += 18
+        return document.tobytes()
+
+
+def test_an_or_choice_printed_as_b_or_in_a_numbered_solutions_file_is_taken_from_the_file():
+    source = sources.load("paper", "numbered.pdf", numbered_or_pdf())
+    paper = {"questions": [{"number": str(n), "text": "", "page": 1} for n in range(1, 9)]}
+    key = {"kind": "solutions", "file": "paper", "answers": {
+        str(n): {"answer": f"The main answer of question {n}, word for word.",
+                 "points": [f"(a) Answer & Explanation: The main answer of question {n}, word for word."]}
+        for n in range(1, 9)}}
+    _paper, completed, done = typed.complete(paper, key, source)
+    third = completed["answers"]["3"]
+    assert third["or_points"] == ["(b) Answer & Explanation: The other choice of question 3, printed over two lines "
+                                  "of the file."]
+    assert third["or_answer"] == "The other choice of question 3, printed over two lines of the file."
+    assert completed["answers"]["5"]["or_points"][-1].endswith("lines of the file.")     # the caption is its figure's
+    assert not completed["answers"]["4"].get("or_points") and done["or_parts"] == ["3", "5"]
+
+
+def test_a_stacked_fraction_keeps_its_whole_denominator_and_its_scripts():
+    """Rows 37, 46 and 47 (15 Dec 2026): a raised "2" of the line under the bar was taken for the denominator,
+    and the full-size line printed outside the fraction ("\\frac{2 tan θ}{2} _{1 + tan}_θ")."""
+    import pymupdf
+
+    with pymupdf.open() as document:
+        page = document.new_page()
+        for n in range(25):
+            page.insert_text((60, 40 + n * 14), f"Line {n} of the worked solution.", fontsize=10)
+        y = 450
+        page.insert_text((60, y + 8), "u =", fontsize=11)
+        page.insert_text((92, y + 1), "2 tan x", fontsize=10)
+        page.draw_rect(pymupdf.Rect(88, y + 4.4, 150, y + 5.0), color=None, fill=(0, 0, 0))
+        page.insert_text((90, y + 16), "1 + tan", fontsize=10)
+        page.insert_text((90 + pymupdf.get_text_length("1 + tan", fontsize=10), y + 12), "2", fontsize=7)
+        page.insert_text((90 + pymupdf.get_text_length("1 + tan", fontsize=10) + 4, y + 16), "x", fontsize=10)
+        data = document.tobytes()
+    layout = typed.read(sources.load("paper", "fraction.pdf", data))
+    line = next(line["text"] for line in layout["lines"] if line["text"].startswith("u ="))
+    assert "\\frac{2 tan x}{1 + tan^2x}" in line.replace("^{2}", "^2"), line
+
+
+def test_a_greek_letter_the_file_never_prints_in_that_part_is_taken_from_the_file():
+    # row 46, 15 Dec 2026: the reading had f(2θ/3) where the file prints f(2π/3); the words were the same
+    printed = ["One-One Check: period 2π, f( [[MATH_INLINE: \\frac{2π}{3}]] ) = sin 2."]
+    assert typed._other_letters(printed, ["period 2π, f([[MATH_INLINE: \\frac{2\\theta}{3}]]) = sin 2."]) == {"θ"}
+    assert not typed._other_letters(printed, ["period 2\\pi, f([[MATH_INLINE: \\frac{2π}{3}]]) = sin 2."])
+    # a part whose text prints no Greek letter at all may draw them as pictures: the reading is kept
+    assert not typed._other_letters(["Angle shown in the figure."], ["The angle θ in the figure."])
+    assert not typed._other_letters(printed, ["\\pin and \\phiX are no letters"])
+
+
+def test_a_fraction_the_file_prints_otherwise_in_that_part_is_taken_from_the_file():
+    # row 37, 15 Dec 2026: an older reading kept "ex over x2" with "1 + (e)" as a subscript, where the file
+    # prints eˣ over 1 + (eˣ)²; row 39: "OA = OB" was read into the fraction 70°/2
+    printed = ["• ∫ [[MATH_INLINE: \\frac{e^x}{1 + (e^x)^2}]] dx = ∫ [[MATH_INLINE: \\frac{dt}{1 + t^2}]] = tan^{−1}(t) + C."]
+    broken = ["• ∫ [[MATH_INLINE: \\frac{ex}{x2}]] _{1 + (e)} dx = ∫ [[MATH_INLINE: \\frac{dt}{2}]] _{1 + t} = tan^{−1}(t) + C."]
+    assert typed._other_fractions(printed, broken)
+    # the same fractions written two ways are the same
+    assert not typed._other_fractions(["x = [[MATH_INLINE: \\frac{3}{√3}]] × 2 and 60° over [[MATH_INLINE: \\frac{60°}{360°}]]"],
+                                      ["x = [[MATH_INLINE: \\frac{3}{\\sqrt{3}}]] \\times 2 and 60° over "
+                                       "[[MATH_INLINE: \\frac{60^\\circ}{360^\\circ}]]"])
+    assert not typed._other_fractions(["[[MATH_INLINE: \\frac{î + 2k̂}{√5}]] is the unit vector along it"],
+                                      ["[[MATH_INLINE: \\frac{\\hat{\\imath} + 2\\hat{k}}{\\sqrt{5}}]] is the unit vector along it"])
+    # a part whose words differ is another part, not a fraction read wrongly: the reading is kept
+    assert not typed._other_fractions(
+        ["The electric field of an infinite plane sheet of charge is [[MATH_INLINE: \\frac{σ}{2ε_0}]] everywhere "
+         "outside it, directed away from the sheet for a positive charge density."],
+        ["In a balanced Wheatstone bridge no current flows through the galvanometer, so [[MATH_INLINE: \\frac{P}{Q}]] "
+         "equals the ratio of the remaining two resistances in the network."])

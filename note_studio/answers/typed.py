@@ -12,6 +12,7 @@ Only a PDF with a text layer is read this way; a scan gives nothing here and sta
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from . import model
 from . import paper as paper_step
@@ -28,6 +29,8 @@ _OTHER = re.compile(r"(?:question|ques\.?|प्रश्न)\s*(?:no\.?\s*)?(\d
 _CARD = re.compile(r"^\s*(?:Question\s+\d|प्रश्न\s*\d|EXPLANATION\s*$|ANSWER\s*$)")
 _OR_LABEL = re.compile(r"(?:^|(?<=[\s)\]]))[\[(]?(?:OR|अथवा)[\])]?\s*$")
 _PART = re.compile(r"\(\s*([A-Za-z]|[ivxIVX]{1,5}|\d{1,2})\s*\)")
+_LEAD_PART = re.compile(r"^\s*\(\s*([A-Za-z]|[ivxIVX]{1,5}|\d{1,2})\s*\)")
+_HEADING = re.compile(r"^\s*(?:question|ques\.?|q\.|प्रश्न)\s*(?:no\.?\s*)?(\d{1,3})(?!\d)", re.I)
 _NUMBERS = re.compile(r"\d+")
 _EQUATION = re.compile(r"\S\s*(?:=|→|⇌|⟶|⇒)\s*\S")
 _LONG_WORD = re.compile(r"[A-Za-zऀ-ॿ]{3,}")
@@ -120,15 +123,29 @@ def _fractions(spans: list[dict], drawings: list[dict]) -> tuple[set[int], list[
             middle = (span["bbox"][0] + span["bbox"][2]) / 2
             return id(span) not in used and bool(str(span["text"]).strip()) and bar.x0 - 1.5 <= middle <= bar.x1 + 1.5
 
+        # The numerator is the line just above the bar (its boxes' bottoms sit on it), the denominator the
+        # line just below (their tops hang from it). Taken by the baseline, a small raised "2" of the line
+        # below was the denominator and the full-size line was printed outside the fraction (rows 37, 46
+        # and 47, 15 Dec 2026: "\frac{2 tan θ}{2} _{1 + tan}_θ" for 2 tan θ over 1 + tan²θ).
+        # (a font with tall boxes reaches a little past the bar: up to a quarter of its size)
         top = [s for s in spans if over(s)
-               and bar.y0 - 1.4 * s["size"] <= s["origin"][1] <= bar.y0 - 0.25 * s["size"]]
+               and bar.y0 - 0.55 * s["size"] <= s["bbox"][3] <= bar.y0 + max(1.0, 0.25 * s["size"])
+               and s["bbox"][1] >= bar.y0 - 2.2 * s["size"]]
         bottom = [s for s in spans if over(s)
-                  and bar.y1 + 0.45 * s["size"] <= s["origin"][1] <= bar.y1 + 1.15 * s["size"]]
+                  and bar.y1 - max(1.0, 0.25 * s["size"]) <= s["bbox"][1] <= bar.y1 + 0.55 * s["size"]
+                  and s["bbox"][3] <= bar.y1 + 2.2 * s["size"]]
         if not top or not bottom:
             continue
+        # a script of either line ("(log x)²", "d²y", "eˣ") rises above or drops below its line's own band:
+        # every span over the bar that overlaps the band belongs to it
+        high, low = min(s["bbox"][1] for s in top), max(s["bbox"][3] for s in bottom)
+        top += [s for s in spans if over(s) and s not in top and s["bbox"][3] <= bar.y0 + 1.0
+                and s["bbox"][3] > high + 0.5 and s["bbox"][1] >= high - 1.0 * s["size"]]
+        bottom += [s for s in spans if over(s) and s not in bottom and s["bbox"][1] >= bar.y1 - 1.0
+                   and s["bbox"][1] < low - 0.5 and s["bbox"][3] <= low + 1.0 * s["size"]]
 
         def words(group) -> str:
-            text = "".join(str(s["text"]) for s in sorted(group, key=lambda s: s["bbox"][0]))
+            text, _ = _marked(sorted(group, key=lambda s: s["bbox"][0]))     # "t³" stays t^3, not t3
             return re.sub(r"\s+", " ", text).strip().replace("−", "-")
 
         if any(_EXPLAIN.match(words(group)) or _ANSWER.match(words(group)) for group in (top, bottom)):
@@ -182,21 +199,38 @@ def _page_rows(page, index: int, frames: list[dict]) -> list[dict]:
             else:
                 rows.append({**piece, "page": index})
         start = end
-    def within(row: dict, n: int) -> bool:
+    def inside(row: dict, rect) -> bool:
         middle = (row["y0"] + row["y1"]) / 2
-        return (frames[n]["rect"][1] <= middle <= frames[n]["rect"][3]
-                and frames[n]["rect"][0] <= row["x0"] <= frames[n]["rect"][2])
+        return rect[1] <= middle <= rect[3] and rect[0] <= row["x0"] <= rect[2]
+
+    def within(row: dict, n: int) -> bool:
+        return inside(row, frames[n]["rect"])
 
     # A bordered box that holds a question's label or its EXPLANATION / ANSWER heading is that question's
     # card, not a diagram (run 61, 15 Dec 2026: "Question 32"'s whole card was printed as a figure of Q.31,
     # and the label inside it was not seen). The diagram is the box inside the card.
+    cards = []
     for n in list(here):
-        if not any(within(row, n) and _CARD.match(row["text"]) for row in rows):
+        if any(within(row, n) and _CARD.match(row["text"]) for row in rows):
+            frames[n]["card"] = True
+            cards.append(frames[n]["rect"])
+    # A card whose border holds too little line work to be taken for a framed diagram is still a card
+    # (row 6, 15 Dec 2026: Q.1(d)'s structural formulas, in their panel at the foot of the card, were left out).
+    for drawing in drawings:
+        rect = drawing["rect"]
+        if "s" not in str(drawing.get("type") or "") or rect.width < 0.4 * width or rect.height < 40 \
+                or rect.height > 0.85 * height:
             continue
-        frames[n]["card"] = True
+        box = (rect.x0, rect.y0, rect.x1, rect.y1)
+        if any(abs(box[1] - other[1]) < 4 and abs(box[3] - other[3]) < 4 for other in cards):
+            continue
+        if any(abs(box[1] - frames[n]["rect"][1]) < 4 and abs(box[3] - frames[n]["rect"][3]) < 4 for n in here):
+            continue
+        if any(inside(row, box) and _CARD.match(row["text"]) for row in rows):
+            cards.append(box)
+    for x0, y0, x1, y1 in cards:
         # The card's own figure panel is a bordered box inside it, whatever it holds: line work, or only
         # typed symbols (an electron-dot diagram, a structural formula).
-        x0, y0, x1, y1 = frames[n]["rect"]
         for drawing in drawings:
             rect = drawing["rect"]
             if "s" not in str(drawing.get("type") or "") or rect.width < 0.4 * width or rect.height < 30:
@@ -325,6 +359,14 @@ def _label(text) -> dict | None:
             "part": f"({part.group(1)})" if part else ""}
 
 
+def _lead_part(text) -> str:
+    """The part a label line names first, words after it or not: "Question 1 (a) The Tempest — ..." -> "(a)"."""
+    text = str(text or "").translate(_DIGITS)
+    found = _LABEL.match(text)
+    part = _LEAD_PART.match(text[found.end():]) if found else None
+    return f"({part.group(1)})" if part else ""
+
+
 def _rough(rows: list[dict]) -> bool:
     """True when some of these rows are pieces the page stacks or sets apart - a matrix, a fraction inside
     a fraction, a table's cells - which a line of text cannot hold. Such a part is not printed from the
@@ -372,7 +414,8 @@ def questions(layout: dict) -> dict[str, dict]:
                 current = found[number] = {
                     "lines": {"main": [], "or": [], "answer": [], "or_answer": []}, "where": "main", "has_or": False,
                     "frames": {"main": [], "or": []}, "side": "main", "after": {}, "last": "", "page": line["page"],
-                    "or_page": 0, "marks": "", "solved": False, "by_label": False, "parts": []}
+                    "or_page": 0, "marks": "", "solved": False, "by_label": False, "parts": [],
+                    "part": "", "part_last": "", "frame_part": {}, "number": number}
                 if label["or"]:                              # the file starts this number at its OR choice
                     current.update(where="or", side="or", has_or=True, by_label=True, or_page=line["page"])
             else:
@@ -385,6 +428,9 @@ def questions(layout: dict) -> dict[str, dict]:
             if label["part"] and not label["or"]:
                 current["parts"].append({"part": label["part"], "main": len(current["lines"]["main"]), "answer": None,
                                          "line": line})
+            # the part its diagrams are drawn in, for a reading that names each part a question ("3(iii)")
+            current["part"], current["part_last"] = label["part"] or _lead_part(line["text"]), ""
+            current["number"] = number
             continue
         if current is None:
             continue
@@ -394,12 +440,18 @@ def questions(layout: dict) -> dict[str, dict]:
                 # drawn above the part's first line (under the question's label): it opens the part
                 opens = not current["last"] and not current["lines"][current["side"]]
                 current["after"][line["frame"]] = FIRST if opens else current["last"]
+                current["frame_part"][line["frame"]] = (current["part"], current["part_last"] or FIRST)
             continue                                   # a diagram's labels are part of its picture
         text = _BULLET.sub("", line["text"])
         if line.get("running") or paper_step.running_line(text):
             if paper_step.section_heading(text):
                 current = None                         # a new section: the rest of its banner is no answer's line
             continue
+        heading = _HEADING.match(text.translate(_DIGITS))
+        if heading and heading.group(1).casefold() != current.get("number", ""):
+            # another question's heading the reader does not take for a label ("Question 3 Dr. A.P.J. Abdul
+            # Kalam's ...", row 52): the diagrams after it are no part's of this question
+            current["part"] = None
         if _MARKS.match(text):
             current["marks"] = current["marks"] or text
             continue
@@ -421,22 +473,36 @@ def questions(layout: dict) -> dict[str, dict]:
             current["or_page"] = current["or_page"] or line["page"]
             rest = text[marker.end():].strip()
             current["last"] = rest
+            current["part_last"] = rest or current["part_last"]
             if rest:
                 current["lines"]["or"].append({**line, "text": rest})
             continue
         current["lines"][current["where"]].append(line)
-        current["last"] = text
-    # a frame with no words inside still belongs to the question printed around it
-    numbered = [(line["page"], line["y0"], _number(line["text"])) for line in layout["lines"]
+        current["last"] = current["part_last"] = text
+    # a frame with no words inside still belongs to the question printed around it, and to the part
+    # (and after the line) printed above it
+    numbered = [(line["page"], line["y0"], _number(line["text"]), line["text"]) for line in layout["lines"]
                 if line["frame"] is None and not line.get("running") and _number(line["text"])]
     for index, frame in enumerate(layout["frames"]):
         if frame.get("card"):
             continue
         if any(index in q["frames"]["main"] or index in q["frames"]["or"] for q in found.values()):
             continue
-        before = [n for page, y, n in numbered if (page, y) <= (frame["page"], frame["rect"][1])]
-        if before and before[-1] in found:
-            found[before[-1]]["frames"]["main"].append(index)
+        before = [(page, y, n, text) for page, y, n, text in numbered if (page, y) <= (frame["page"], frame["rect"][1])]
+        if before and before[-1][2] in found:
+            entry = found[before[-1][2]]
+            entry["frames"]["main"].append(index)
+            label = _label(before[-1][3]) or {}
+            start = (before[-1][0], before[-1][1])
+            since = [line["text"] for line in layout["lines"]
+                     if line["frame"] is None and not line.get("running") and start < (line["page"], line["y0"])
+                     and (line["page"], line["y0"]) <= (frame["page"], frame["rect"][1])
+                     and not _EXPLAIN.match(line["text"]) and not _ANSWER.match(line["text"])]
+            part = label.get("part") or _lead_part(before[-1][3])
+            if any((h := _HEADING.match(_BULLET.sub("", text).translate(_DIGITS))) and h.group(1) != before[-1][2]
+                   for text in since):
+                part = None                            # another question's heading between: no part's diagram
+            entry["frame_part"][index] = (part, _BULLET.sub("", since[-1]) if since else FIRST)
     out = {}
     for number, entry in found.items():
         rows = entry["lines"]
@@ -469,6 +535,9 @@ def questions(layout: dict) -> dict[str, dict]:
                        "or_figures": [layout["frames"][n] for n in entry["frames"]["or"]],
                        "figure_after": [entry["after"].get(n, "") for n in entry["frames"]["main"]],
                        "or_figure_after": [entry["after"].get(n, "") for n in entry["frames"]["or"]],
+                       # each diagram's part ("(iii)", "" before the first part) and the line it follows there
+                       "figure_parts": [entry["frame_part"].get(n, ("", FIRST))
+                                        for n in entry["frames"]["main"] + entry["frames"]["or"]],
                        "labels": [line["text"] for line in layout["lines"] if line["frame"] in inside]}
     return out
 
@@ -497,6 +566,57 @@ def _left_out(file_lines: list[str], read_lines: list[str]) -> float:
         else:
             missing += 1
     return missing / len(wanted)
+
+
+_GREEK = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ",
+          "eta": "η", "theta": "θ", "vartheta": "θ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν",
+          "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "phi": "φ", "varphi": "φ", "chi": "χ",
+          "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Pi": "Π",
+          "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω"}
+_GREEK_NAME = re.compile(r"\\(" + "|".join(sorted(_GREEK, key=len, reverse=True)) + r")(?![A-Za-z])")
+_GREEK_LETTER = re.compile("[" + "".join(sorted(set(_GREEK.values()))) + "]")
+
+
+def _letters(lines: list) -> set[str]:
+    text = _GREEK_NAME.sub(lambda m: _GREEK[m.group(1)], " ".join(str(line or "") for line in lines))
+    return set(_GREEK_LETTER.findall(text))
+
+
+_FRACTION_TAG = re.compile(r"\\frac\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}")
+# the same maths written two ways: \sqrt or √, \times or ×, ^\circ or °, ' or ′, \vec p or p⃗ …
+_SAME_SIGN = {"sqrt": "√", "surd": "√", "times": "×", "cdot": "·", "div": "÷", "circ": "°", "degree": "°",
+              "cap": "∩", "cup": "∪", "sum": "∑", "prod": "∏", "int": "∫", "triangle": "△", "angle": "∠",
+              "infty": "∞", "pm": "±", "mp": "∓", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠",
+              "neq": "≠", "approx": "≈", "cdots": "⋯", "ldots": "…", "dots": "…", "prime": "′", "imath": "i",
+              "jmath": "j"}
+_SIGN_NAME = re.compile(r"\\(" + "|".join(sorted(_SAME_SIGN, key=len, reverse=True)) + r")(?![A-Za-z])")
+_NOT_COUNTED = re.compile(r"\\(?:left|right|mathrm|text|operatorname|vec|hat|bar|overline|overrightarrow|ar|"
+                          r"[,;!]|quad)(?![A-Za-z])|\\(?=[A-Za-z])|[\s{}()\[\]^°′'\u0300-\u036f\u20d0-\u20ff]")
+
+
+def _fractions_of(lines: list) -> list[str]:
+    text = _GREEK_NAME.sub(lambda m: _GREEK[m.group(1)], " ".join(str(line or "") for line in lines))
+    text = unicodedata.normalize("NFD", _SIGN_NAME.sub(lambda m: _SAME_SIGN[m.group(1)], text)).replace("−", "-")
+    return sorted(_NOT_COUNTED.sub("", f"{top}/{bottom}") for top, bottom in _FRACTION_TAG.findall(text))
+
+
+def _other_fractions(file_lines: list[str], read_lines: list) -> bool:
+    """The reading of a part prints fractions the file's lines of that part do not, where the file prints
+    fractions there and the words of the two agree (row 37, 15 Dec 2026: an older reading held "ex over x2" with
+    "1 + (e)" as a subscript, where the file prints eˣ over 1 + (eˣ)²). Fractions written two ways (√ or \\sqrt,
+    × or \\times) are the same."""
+    printed = _fractions_of(file_lines)
+    if not printed or not any(f not in printed for f in _fractions_of(read_lines)):
+        return False
+    return _left_out(file_lines, read_lines) <= ROUGH_SHARE and _left_out(read_lines, file_lines) <= ROUGH_SHARE
+
+
+def _other_letters(file_lines: list[str], read_lines: list) -> set[str]:
+    """Greek letters the reading of a part holds and the file's lines of that part never print, where the file
+    prints Greek letters in that part (row 46, 15 Dec 2026: the reading had f(2θ/3) where the file prints
+    f(2π/3); the words were the same, so the word check passed it)."""
+    printed = _letters(file_lines)
+    return _letters(read_lines) - printed if printed else set()
 
 
 def _ref(frame: dict) -> dict:
@@ -685,6 +805,152 @@ def _without_running(key: dict | None, layout: dict) -> dict | None:
     return {**key, "answers": answers} if changed else key
 
 
+_NUMBERED = re.compile(r"^\s*(\d{1,3})\s*[.)]\s*\(\s*a\s*\)")               # "30. (a) Answer & Explanation: ..."
+_NEXT = re.compile(r"^\s*\d{1,3}\s*[.)]\s")                                # the next numbered answer
+_OR_PART = re.compile(r"^\s*\(\s*([b-d])\s*\)\s*(?:\[\s*OR\s*\]|OR\b)\s*[:：—–-]?\s*", re.I)
+_CAPTION = re.compile(r"^\s*(?:figure|fig\.|diagram)\s*(?:for\b|\d|[:：])", re.I)
+_ANSWER_HEAD = re.compile(r"^\s*(?:answer\s*(?:&|and)\s*explanation|answer|ans\.?)\s*[:：]\s*", re.I)
+
+
+def _numbered_or(layout: dict, paper: dict, key: dict | None, done: dict) -> dict | None:
+    """The OR choice of a solutions file that numbers its answers "30. (a) ..." and prints the choice as
+    "(b) [OR] Answer & Explanation: ...", where the reading has no OR answer (row 55, 15 Dec 2026: PW AI read
+    only the (a) answers of Q.21, 28 and 30 to 33, twice). Word for word from the file; no AI."""
+    answers = key.get("answers") if isinstance(key, dict) and isinstance(key.get("answers"), dict) else None
+    if not answers:
+        return key
+    numbers = {_bare(q.get("number")): str(q.get("number")) for q in paper.get("questions") or []}
+    blocks: dict[str, list[dict]] = {}
+    current, block = None, None
+    for line in layout["lines"]:
+        if line["frame"] is not None or line.get("running"):
+            continue
+        text = _BULLET.sub("", line["text"])
+        start = _NUMBERED.match(text)
+        if start:
+            current, block = start.group(1), None
+            continue
+        if current is None:
+            continue
+        if block is not None:
+            if _NEXT.match(text) or _label(text) or paper_step.section_heading(text) or _CAPTION.match(text):
+                current = block = None             # a caption ("Figure for Q.33(a): ...") is its figure's
+                continue
+            block.append({**line, "text": text})
+            continue
+        marker = _OR_PART.match(text)
+        if marker and current not in blocks:
+            block = blocks[current] = [{**line, "text": f"({marker.group(1)}) {text[marker.end():]}"}]
+    changed = dict(answers)
+    for bare, lines in blocks.items():
+        number = numbers.get(bare)
+        answer = changed.get(number) if number else None
+        if not isinstance(answer, dict) or answer.get("or_answer") or answer.get("or_points"):
+            continue
+        points = _paragraphs(lines)
+        if not points:
+            continue
+        first = re.sub(r"^\(\s*[b-d]\s*\)\s*", "", points[0])
+        changed[number] = {**answer, "or_points": points, "or_answer": _ANSWER_HEAD.sub("", first)}
+        done["or_parts"].append(number)
+    return {**key, "answers": changed} if changed != answers else key
+
+
+def _parts_named(number) -> set[str]:
+    """The parts a reading's question number names: "3(iii)" -> {"(iii)"}, "10 (a) & 10 (b)" -> {"(a)", "(b)"}."""
+    return {f"({part.casefold()})" for part in _PART.findall(str(number or "").translate(_DIGITS))}
+
+
+def _part_figures(file: dict, numbers: list[str], answers: dict, done: dict) -> None:
+    """A question the reading names part by part ("3(i)", "3(ii)", "3(iii)") gets, in each part, the diagrams
+    the file draws there, where the reading gave that part none (rows 6, 30, 31 and 41, 15 Dec 2026: the
+    construction, ogive, prism and electron-dot diagrams of ICSE solutions files were left out, because only
+    a question read whole was given the file's diagrams)."""
+    frames = file["figures"] + file["or_figures"]
+    if not frames:
+        return
+    given: dict[str, list] = {}
+    for frame, (part, after) in zip(frames, file.get("figure_parts") or []):
+        if part is None:                               # after another question's heading: whose, unknown
+            continue
+        if part:
+            name = next((n for n in numbers if part.casefold() in _parts_named(n)), None)
+        else:                                          # no part label above it: the part that prints the line above
+            name = _holding(after, numbers, answers)
+        if name is not None:
+            given.setdefault(name, []).append((frame, after))
+    labels = {_plain(label) for label in file["labels"]} - {""}
+    for name, drawn in given.items():
+        answer = answers.get(name)
+        if not isinstance(answer, dict) or answer.get("figures") or answer.get("or_figures"):
+            continue
+        answer = dict(answer)
+        answer["figures"] = [_ref(frame) for frame, _ in drawn]
+        answer["figure_after"] = [after for _, after in drawn]
+        answers[name] = _without_labels(answer, labels, name, done)
+        done["figures"].append(name)
+
+
+def _holding(after: str, numbers: list[str], answers: dict) -> str | None:
+    """The one part whose answer prints the line the file prints just above a diagram, or None."""
+    anchor = _plain(after)
+    if after == FIRST or len(anchor) < 8:
+        return None
+    holding = []
+    for number in numbers:
+        answer = answers.get(number)
+        if not isinstance(answer, dict):
+            continue
+        texts = (answer.get("answer"), answer.get("or_answer"), *(answer.get("points") or []),
+                 *(answer.get("or_points") or []))
+        lines = [_plain(line) for text in texts for line in str(text or "").split("\n")]
+        if any(line and (line.endswith(anchor) or (len(line) >= 8 and anchor.endswith(line))) for line in lines):
+            holding.append(number)
+    return holding[0] if len(holding) == 1 else None
+
+
+def _without_labels(answer: dict, labels: set[str], number: str, done: dict) -> dict:
+    """The answer without the words printed inside its diagrams: they are the picture's labels."""
+    if not labels or not (answer.get("figures") or answer.get("or_figures")):
+        return answer
+    for name in ("points", "or_points"):
+        kept = []
+        for point in answer.get(name) or []:
+            before = str(point).split("\n")
+            lines = [line for line in before if _plain(line) not in labels]
+            if len(lines) != len(before) and number not in done["labels"]:
+                done["labels"].append(number)
+            if lines:
+                kept.append("\n".join(lines))
+        answer[name] = kept
+    return answer
+
+
+def _drawn(paper: dict, printed: dict, by_base: dict[str, list[str]]) -> dict:
+    """The paper, each question the file solves marked with whether the file draws a diagram in it
+    ("file_draws"). A question that asks for a diagram the file itself does not draw is answered as the
+    file answers it (row 41, 15 Dec 2026: Q.5(iv) asks for a histogram the solutions file only describes)."""
+    drawn: dict[str, bool] = {}
+    for base, numbers in by_base.items():
+        file = printed.get(base)
+        if not file or file["mixed"]:
+            continue
+        frames = file["figures"] + file["or_figures"]
+        if len(numbers) == 1 and _bare(numbers[0]) == base:
+            drawn[numbers[0]] = bool(frames)
+            continue
+        parts = [part for part, _ in file.get("figure_parts") or []]
+        if any(not part for part in parts):
+            continue                                   # a diagram whose part is not known: say nothing of its parts
+        for number in numbers:
+            named = _parts_named(number)
+            drawn[number] = any(part.casefold() in named for part in parts) or (not named and bool(frames))
+    if not drawn:
+        return paper
+    return {**paper, "questions": [{**q, "file_draws": drawn[str(q["number"])]} if str(q["number"]) in drawn else q
+                                   for q in paper.get("questions") or []]}
+
+
 def complete(paper: dict, key: dict | None, source) -> tuple[dict, dict | None, dict]:
     """(PAPER, KEY, what was put back): what the reading left out, put back from the file itself.
 
@@ -704,6 +970,7 @@ def complete(paper: dict, key: dict | None, source) -> tuple[dict, dict | None, 
     if not layout:
         return paper, key, done
     key = _without_running(key, layout)
+    key = _numbered_or(layout, paper, key, done)
     printed = {number: q for number, q in questions(layout).items() if q["solved"]}
     if not printed:
         return paper, key, done
@@ -762,7 +1029,9 @@ def complete(paper: dict, key: dict | None, source) -> tuple[dict, dict | None, 
             elif short > ROUGH_SHARE:
                 done["unread"][number] = file["or_page"]
         short = _left_out(file["main"], [answer.get("answer"), *(answer.get("points") or [])]) if file["main"] else 0.0
-        if short > MISSING_SHARE and not rough["main"]:
+        read_main = answer.get("points") or []
+        if (short > MISSING_SHARE or _other_letters(file["main"], read_main)
+                or _other_fractions(file["main"], read_main)) and not rough["main"]:
             answer["points"] = list(file["main"])
             if number not in done["lines"]:
                 done["lines"].append(number)
@@ -778,18 +1047,7 @@ def complete(paper: dict, key: dict | None, source) -> tuple[dict, dict | None, 
             answer["figure_after"], answer["or_figure_after"] = list(file["figure_after"]), list(file["or_figure_after"])
             done["figures"].append(number)
         labels = {_plain(label) for label in file["labels"]} - {""}
-        if labels and (answer.get("figures") or answer.get("or_figures")):
-            for name in ("points", "or_points"):
-                kept = []
-                for point in answer.get(name) or []:
-                    before = str(point).split("\n")
-                    lines = [line for line in before if _plain(line) not in labels]
-                    if len(lines) != len(before) and number not in done["labels"]:
-                        done["labels"].append(number)
-                    if lines:
-                        kept.append("\n".join(lines))
-                answer[name] = kept
-        answers[number] = answer
+        answers[number] = _without_labels(answer, labels, number, done)
     answers.update({n: a for n, a in had.items() if n not in answers})
     # A question the reading holds in parts ("1 (a)", "1 (b)") stays as read; where its parts together
     # are short of what the file prints for it, its page is read again.
@@ -802,6 +1060,8 @@ def complete(paper: dict, key: dict | None, source) -> tuple[dict, dict | None, 
         if _left_out(file["main"] + file["or"] + file["answer"] + file["or_answer"], held) > ROUGH_SHARE:
             for n in numbers:
                 done["unread"].setdefault(n, file["page"])
+        _part_figures(file, numbers, answers, done)
+    paper = _drawn(paper, printed, by_base)
     if not answers:
         return paper, key, done
     base = key if isinstance(key, dict) else {"kind": "solutions", "code": str(paper.get("code") or ""), "file": "paper"}

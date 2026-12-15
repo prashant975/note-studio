@@ -191,10 +191,43 @@ def _clean(found: dict, pages: int) -> dict:
                      and all(i["page"] <= pages for i in issues)}
 
 
-def _identity(copy: dict) -> str:
-    text = json.dumps({"version": VERSION, "copy": strings(copy), "prompt": PROMPT}, sort_keys=True,
-                      ensure_ascii=False)
+_GLYPH_CLAIM = re.compile(r"missing glyph|replacement character|encoding artifact|\btofu\b|garbled character", re.I)
+_BAD_GLYPH = re.compile("[�\x00-□]")
+
+
+def _no_bad_glyph(issue: dict, pdf: bytes) -> bool:
+    """True when PW AI reports a missing or replaced character and the printed page has none: every character
+    of the page's text is a real one (rows 57 and 60, 15 Dec 2026: "missing glyph in 'high-value'" on a page
+    that prints an ordinary hyphen there)."""
+    if not _GLYPH_CLAIM.search(str(issue.get("detail") or "")):
+        return False
+    try:
+        import pymupdf
+        with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+            pages = [doc[issue["page"] - 1]] if 0 < int(issue.get("page") or 0) <= len(doc) else list(doc)
+            return not any(_BAD_GLYPH.search(page.get_text()) for page in pages)
+    except Exception:                      # noqa: BLE001 - a page that cannot be read: keep PW AI's note
+        return False
+
+
+def _identity(copy: dict, pdf: bytes = b"") -> str:
+    """The copy's words and the text of its printed pages: a saved review is reused only for a copy that prints
+    the same (row 41, 15 Dec 2026: a new version printed "\\textpi" as π, the copy's words were unchanged, and
+    the old review's "extpi" was reported for a page that no longer has it)."""
+    text = json.dumps({"version": VERSION, "copy": strings(copy), "prompt": PROMPT, "printed": _printed(pdf)},
+                      sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _printed(pdf: bytes) -> str:
+    if not pdf:
+        return ""
+    try:
+        import pymupdf
+        with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+            return "\f".join(page.get_text() for page in doc)
+    except Exception:                      # noqa: BLE001 - a PDF that cannot be read: the copy's words decide
+        return ""
 
 
 def run(get_session: Callable[[], ai.Session], models: list[str], copy: dict, pdf_path: Path,
@@ -216,7 +249,7 @@ def run(get_session: Callable[[], ai.Session], models: list[str], copy: dict, pd
         pdf = current.read_bytes()
         pages, local = local_findings(copy, pdf, artifacts, chemistry)
         say(f"Final check: PW AI inspects all {pages} page(s) of the printed copy", 97)
-        ident = _identity(copy)
+        ident = _identity(copy, pdf)
         review = reviews.get(ident)
         if review is None:
             try:
@@ -236,7 +269,7 @@ def run(get_session: Callable[[], ai.Session], models: list[str], copy: dict, pd
                            problem="PW AI did not inspect every page of the printed copy.")
             break
         outcome["reviewed_pages"] = review["reviewed_pages"]
-        outcome["blocking"] = [i for i in review["issues"] if i["kind"] in BLOCKING] + local
+        outcome["blocking"] = [i for i in review["issues"] if i["kind"] in BLOCKING and not _no_bad_glyph(i, pdf)] + local
         outcome["remarks"] = [i for i in review["issues"] if i["kind"] not in BLOCKING]
         if review["edits"] and not attempt:
             trial = json.loads(json.dumps(copy))

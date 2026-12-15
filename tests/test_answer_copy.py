@@ -721,24 +721,30 @@ def test_foundation_offers_the_answer_copy_with_two_drop_zones(client):
     assert tour["title"] == "Solved answer copies (Word)"
     assert {s["href"] for s in tour["steps"]} == {"/new"}
     ids = [t["id"] for t in whats_new.TOURS]
-    assert ids[:6] == ["2026-12-15-answer-copy-pictures", "2026-12-14-answer-copy-fast",
-                       "2026-12-14-answer-copy-checks", "2026-12-14-answer-copy-maths",
+    assert ids[:7] == ["2026-12-15-answer-copy-parts", "2026-12-15-answer-copy-pictures",
+                       "2026-12-14-answer-copy-fast", "2026-12-14-answer-copy-checks", "2026-12-14-answer-copy-maths",
                        "2026-12-12-answer-copy-fixes", "2026-12-10-answer-notebook"]
-    kept = whats_new.TOURS[0]
+    parts = whats_new.TOURS[0]
+    assert parts["title"] == "Answer copies: a diagram in every part, a clear Problem column"
+    assert [s["href"] for s in parts["steps"]] == ["/new", "/new", "/automation#answers"]
+    assert any("a diagram drawn inside one part" in s for s in guides.for_path("/new")["steps"])
+    assert any("The Problem column lists only what someone must fix" in s
+               for s in guides.for_path("/automation")["steps"])
+    kept = whats_new.TOURS[1]
     assert kept["title"] == "Answer copies: every picture kept, no page headings"
     assert [s["href"] for s in kept["steps"]] == ["/new", "/new", "/automation#answers"]
     assert any("Every picture of your file" in s for s in guides.for_path("/new")["steps"])
-    fast = whats_new.TOURS[1]
+    fast = whats_new.TOURS[2]
     assert fast["title"] == "Answer copies from a solved file in about two minutes"
     assert {s["href"] for s in fast["steps"]} == {"/new"}
-    checks = whats_new.TOURS[2]
+    checks = whats_new.TOURS[3]
     assert [s["href"] for s in checks["steps"]] == ["/new", "/new", "/automation#answers", "/settings/system#team-record"]
     assert any(s.startswith("Answer copies from a sheet: on an empty tab press Write the header")
                for s in guides.for_path("/automation")["steps"])
     assert any("printed in its own words" in s for s in guides.for_path("/new")["steps"])
     assert any("data: every finished run is written to the team's sheet" in s
                for s in guides.for_path("/settings")["steps"])
-    for tour_id in ids[3:5]:
+    for tour_id in ids[4:6]:
         fixes = next(t for t in whats_new.TOURS if t["id"] == tour_id)
         assert {s["href"] for s in fixes["steps"]} == {"/new"}
     assert any("Matrices and determinants print as grids" in s for s in guides.for_path("/new")["steps"])

@@ -1,6 +1,85 @@
 # Note Studio — Handoff (newest first)
 
-## NoteCraft 2026.12.15.6: no page heading inside an answer, the team's other file layouts, and the whole "Answer copy" sheet run 3 at a time (all 66 rows made) — 15 December 2026
+## NoteCraft 2026.12.15.9: a diagram in every part, OR choices printed as "(b) [OR]", whole numbers and fractions, and a Problem column that lists only what to fix — 15 December 2026
+
+The user, after the sheet's 38 rows were made again: "if it was fixed then why in sheet there is still problem
+is shown", then "yes clean the sheet and fix the wrong rows". 40 rows said "Done, needs a look". 25 of them had
+been made on older versions (their notes were stale), most notes were about marks the file itself never prints,
+and a few were real faults in the copy.
+
+**Real faults found (each checked against the file, no AI).**
+- Card files ("Complete Explanations & Answers": every part in its own box, "Question 3 (iii)") read by PW AI
+  as one question per part lost the diagram drawn inside a part: rows 4, 5, 6, 30, 31, 32, 41, 42, 45.
+  `typed.questions` now records which part each framed diagram sits in (`figure_parts`: the label's part, or the
+  part a "(c) …" line opens; none when another question's heading lies between) and the last text line before
+  it; `_part_figures` gives it to that part's answer when the reading gave none. A stroked card that holds a
+  label is searched for an inner panel too (row 6 Q.1(d)). `pictures._held` still keeps each picture once.
+- Numbers cut by the step pattern: "0.6990" printed as "6990" (row 36), "3) = 0" (37), "0.5 mol" (32),
+  "34.5 = 30" (38), "1.390" (40). `exact._STEP` no longer takes a number that goes on as a step, and a wrapped
+  line is joined back to its line (`_GOES_ON`, `_wrapped`).
+- Maths: "\text…" eaten by JSON ("extpi", row 41) is mended (`model.printable`, `typeset.ai.latex_escapes`), a
+  raw `[[MATH_INLINE:` tag is never printed (`model.mended_tags`), and text-mode symbols print as symbols
+  (`docx_writer.KIT_SYMBOLS`). `typed._fractions` takes the whole line over and under the bar, with its scripts
+  (rows 37 Q.4, 46 Q.20, 47).
+- Row 55: the file prints OR choices as "(b) [OR]" under "28. (a)"; the reading had none of Q.21, 28, 30-33's
+  OR answers. `typed._numbered_or` takes them from the file.
+- Row 63: the file labels Q.2.(i) as just "2". `paper.first_part_named` renames a bare number read beside its own
+  parts to the one part the key answers and the paper lacks, and drops the bare number's mixed answer.
+
+**False alarms removed.**
+- `answer_sheet.problems` leaves "Marks" and "Part marks" notes out of the row (they stay on the run page and in
+  the report): the copy prints no marks label for a part the file gives none.
+- `final_check._no_bad_glyph`: a "missing glyph" PW AI reports on a page whose text has no bad character is not
+  kept (rows 57 and 60: an ordinary hyphen).
+- `coverage.free_check` checks only the solution's words (never the question words PW AI guesses for a
+  solutions-only file, row 4), skips answers that hold the file's pictures (row 16's map key), and allows words
+  glued in the file (row 30).
+- `checks.py`: "(A) I." and "1." parts are found; a choice the solutions file answers is enough (PW AI must
+  still answer every part); a diagram the file itself never draws (`file_draws` False) is not reported lost.
+
+**Tests.** New in test_answer_typed (part diagrams, OR from "(b) [OR]", whole fractions), test_answer_checks,
+test_answer_sheet (marks notes stay out of the row), test_answer_paper (`first_part_named`), test_answer_quality
+(free check, glyph), test_answer_model and test_answer_docx (maths printing). 309 answer tests pass.
+
+**Built and installed 2026.12.15.9** (guards clean: nothing lost, no original touched, drift clean). The 16
+flagged rows not remade (3, 9, 10, 11, 17, 18, 21, 22, 26, 29, 33, 39, 43, 44, 52, 66) had only marks notes:
+their Status was rewritten to "Done" from their saved reports with `answer_sheet.problems` (free; every
+question checked as printed in order in rows 29, 33, 39 and 44). The 27 wrong rows were pressed Try again.
+
+**Found on the remake, fixed in 2026.12.15.10.** Try again reused two saved checks made by the old version:
+- `final_check._identity` matched a saved review on the copy's words only. Today's maths fixes change how the
+  same words print, so row 41's old review ("extpi", a raw tag) was reported for a Word file that no longer has
+  them. The identity now holds the printed pages' text too: a copy that prints differently is checked again
+  (about ₹2), one that prints the same is still reused.
+- `coverage.ensure` reused a saved free check (row 4's old notes on question words the copy never prints). A
+  saved check that the app made from the file's text is now made again (it costs nothing); a PW AI review is
+  still reused.
+
+**Also in 2026.12.15.10, from the remade rows' findings (each checked on the file or a test print).**
+- `model._SUB/_SUP`: a script may hold one script of its own (`E°_{Sn^{2+}/Sn}` printed raw in row 36;
+  `e^{-sin^{-1} y}` in row 37); the inner script's characters print inside the outer one.
+- `model.math_markup`: "16⅔ m / 16.67 m" is no fraction: a one-letter top right after a number (or a maths
+  piece) with a spaced slash is a quantity's unit (row 38).
+- `docx_writer._ROOT_SIGN` in `for_mathtext` and `prepare_latex`: a typed "√" inside a formula is drawn as
+  `\sqrt`. Drawn with the typed sign, "50/√3" was too deep for a line of text, so the copy Google prints set it
+  large on a line of its own (rows 29, 35, 37, 38, 39, 44; confirmed with a test print through Google).
+- `typed._other_letters` / `_other_fractions`: a part is taken from the file's own lines (when the file's lines
+  are not rough) where the reading uses a Greek letter the file never prints there (row 46: f(2θ/3) for
+  f(2π/3)), or a fraction the file prints otherwise while the words agree (row 37 Q.4: an older reading's
+  broken "ex over x2"; row 39 Q.6: "OA = OB" read into 70°/2). The same maths written two ways (√ or \sqrt, ×
+  or \times, ° or ^\circ, î or \hat\imath) counts as the same; a free survey of the sheet's 66 runs found 3
+  parts, all real faults.
+- `engines/answers.py`: `first_part_named` runs before the file check too, so PW AI checks the reading as the
+  copy prints it (row 63's note on "2" merging 2.(i) and 2.(ii)).
+- `checks._parts`: two parts printed as the question's two choices, "Main: …" and "OR: …", are both answered
+  (row 54's Q.10 I and II).
+
+**Still open.** In the copy Google prints, a long maths line with an integral sign and several fractions can
+print a fraction out of place or over a sign (rows 37 Q.14, 47 Q.1); d²y/dx² is too tall for a line of text
+and takes a line of its own (row 47). Test prints show it only on some lines (the en dash, θ and a plain "−"
+lines print right), so the cause is not found yet. Scratch test: `scratchpad/sheet_run/root_frac.py "<line>"`.
+
+## NoteCraft 2026.12.15.8: no page heading inside an answer, the team's other file layouts, and the whole "Answer copy" sheet run 3 at a time (all 66 rows made, the faulty ones made again) — 15 December 2026
 
 A team member on the Science copy (WhatsApp, Q.14): "baaki sab sahi h bas ye beech m paper code vagera likha aa
 gya h": the line "SECTION — B (SOLUTION KEY) Code No. 31/1/1" was printed inside Q.14's answer. The user: "there
@@ -42,9 +121,12 @@ the reading's answer.
   4029b478...0115c3b63). The sheet's 66 rows were run on it.
 - 2026.12.15.4: installed; rows 37 and 44 made on it (runs 102-104).
 - 2026.12.15.5: built, not installed (one more fault was found in row 44's copy while it built).
-- 2026.12.15.6: **installed** (answered in 6 s, backup first, integrity ok, the replaced app deleted). `dist/` holds
-  only `NoteCraft_Mac_NoUPSC_2026.12.15.6.zip` (692,145,704 bytes, SHA-256 f26ef210...8b04f0a72). Not published to
-  the team folder. Windows has no build of this.
+- 2026.12.15.6: installed (answered in 6 s, backup first, integrity ok, the replaced app deleted); committed as
+  79acd9c and pushed. The 38 faulty rows were made again on it.
+- 2026.12.15.7: built, not installed (the change below came while it built).
+- 2026.12.15.8: **installed** (answered in 3 s, backup first, integrity ok, the replaced app deleted). `dist/` holds
+  only `NoteCraft_Mac_NoUPSC_2026.12.15.8.zip` (692,145,540 bytes, SHA-256 248da393...4f91f2). Not published to the
+  team folder. Windows has no build of this.
 
 **The sheet run** (Automation → answer copies, Foundation, 3 at a time; the app's own route).
 - Rows 2-4 on .2 (runs 34-36); row 4 again and rows 5-67 on .3 (runs 37-100): 15:44 to 16:28, 44 minutes for 64
@@ -92,19 +174,46 @@ the reading's answer.
 --project .`: the known STOP (the originals are not on this Mac, every engine file counts as added; changed: 0;
 no git change under `engines/`).
 
-**Open, waiting for the user's word.**
-- **38 rows were made on .3 and still carry a fault .6 fixes**; each needs Try again on its run page (the saved
-  reading is reused; about INR 5-10 and 2 minutes each, 3 at a time):
-  pictures left out - rows 3, 7, 12, 15, 23, 24, 25, 27, 48-51, 54-59, 61, 63-67;
-  a question's box as a figure and/or questions out of order - rows 28-31, 33, 35, 36, 38-42, 45, 47.
-  Row 63 also lacks its Q.3 (the run page says so).
+**The 38 faulty rows made again** (the user: "yes fixx it again and then paste that"; Try again on each row's
+last run through the app, 3 at a time, on .6; runs 107-145). Each copy replaced its Drive files, so the links in
+the sheet stayed the same.
+- Pictures left out (rows 3, 7, 12, 15, 23, 24, 25, 27, 48-51, 54-59, 61, 63-67): every copy now has the file's
+  pictures, in the answer the file prints them in (looked at: rows 7, 23).
+- Card layout / order (rows 28-31, 33, 35, 36, 38-42, 45, 47): every copy has every question number its file
+  prints, in order (row 38: 14 of 14, was 12; row 39: 1-14 in order, was 7, 8, 10 last; row 45: 3 (i), 6 (i) in
+  place).
+- Most took 16-80 s and INR 0-5 (the saved reading reused). Rows 51, 54 and 42 had a clean ("Done") earlier run, and
+  `answer_service.reuse` reuses only a failed or flagged run, so they were read again from scratch: row 54 took 6
+  minutes, INR 33.27 (PW AI's whole-file reading hung for 4 minutes).
+- **Row 24 hung** in `answer._verified`: its file has explanations and no final answer lines, so PW AI writes its
+  18 answers; they differed from the file's words, so PW AI was asked again, 6 at a time, one group after another,
+  each asking waiting up to 4.5 minutes - over 25 minutes, INR 65.13 (not shown on the stopped run's page), and what
+  still differed is printed from the file anyway. **Fixed in .8**: a changed answer is printed from the file at once
+  (`exact.from_key`), no second asking ("AI once, then format"). Run 112 ended when NoteCraft was quit for the
+  install; Try again (run 145): 35 s, INR 2.15, 18 questions, 4 diagrams, nothing to look at.
+- **False alarms fixed in .8**: `paper._numbering` reads "1.1", "1.I", "1.(v)" as question 1 (rows 49, 50, 58, 63
+  "Question 1 was not found"); `checks._labels_found` counts a part answered on a line that opens "II." (row 54).
+  Rows 49, 50, 54, 63 made again on .8 (runs 146-149, INR 0, reused): 49 and 50 clean.
+- The "missing glyph" the final check reports beside a hyphen (rows 50, 57, 60) is the checker's mistake: the PDF
+  prints "high-value" correctly (looked at, run 122 page 9).
+- Cost: INR 114.01 recorded for runs 107-149 + INR 65.13 of the stopped run 112 = INR 179.14. Today in all
+  (runs 34-149): INR 789.84.
+- Sheet: all 66 rows have a Word file and a PDF link; Status "Done" 26, "Done, needs a look" 40.
+
+**Open.**
+- What the 40 "needs a look" rows show is mostly no fault: marks the file does not print, a label style the part
+  check does not know yet ("(A) I", row 54), PW AI's final check. Real ones: row 63's file labels 2.(i) as "2";
+  row 55 (Social Science 2026) has Q.30's OR part and Q.28 (b) missing and 72 of 80 marks; row 45 (run 139) read
+  2 of 40 marks.
 - Maths set in stacked fractions still prints broken in places in Class 12 Maths copies (rows 35, 37, 41, 44, 46,
-  47: the final check names the pages). The typed reader's lines for such parts, and PW AI's LaTeX with a stray
-  brace or an unescaped "\text", are the causes; not fixed.
-- Two copies print a missing-glyph box near a hyphen (rows 50, 60); the cause was not found.
+  47: the final check names the pages). Not fixed.
+- `answer_service.reuse` does not reuse a clean run's reading on Try again (rows 42, 51, 54 paid a new reading).
 - Board names in the sheet as typed: "ICS" in rows 21, 22, 26 (a Drive folder "ICS" was made), and "ICSE" for
   Class 12 papers that are ISC.
-- Not committed, not pushed. The .6 zip is not in the team folder.
+- The .8 zip is not in the team folder; Windows has no build.
+
+**Gates (.8).** 858 passed, 21 skipped. `data_guard` compare `_build/before_install_20261215_8.json` →
+`after_install_20261215_8.json`: nothing lost, no original touched. Drift: the known STOP, 0 engine files changed.
 
 ## NoteCraft 2026.12.14.3: a solved file becomes an answer copy in about two minutes (read once, formatted by the app, completed from the typed file) — 14 December 2026
 

@@ -140,13 +140,55 @@ MINUS = "−"
 
 
 _UNPRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff\ud800-\udfff]")
+# "\textpi" in PW AI's JSON with one backslash: JSON reads "\t" as a tab, and the copy printed "extpi"
+# (run 141, 15 Dec 2026: "\text{\textpi} R^2 H", "\textsum", "\textsurd"). A reading saved so is
+# mended before it prints; typeset.ai.latex_escapes keeps new readings whole.
+_LOST_TEXT_COMMAND = re.compile(r"\t(?=ext(?:[a-z]*\{|pi|sum|surd|degree|times|div|pm|mu|minus)(?![a-z]))")
 
 
 def printable(text) -> str:
     """The text without the characters that no page prints and no Word file can hold. A PDF glyph with
     no letter behind it reads as NUL (run 70, 15 Dec 2026: an ISC Maths file printed a box there, and the
-    Word file could not be made)."""
-    return _UNPRINTABLE.sub("", str(text if text is not None else ""))
+    Word file could not be made). A formula tag the reading left open is closed (mended_tags)."""
+    text = _LOST_TEXT_COMMAND.sub(r"\\t", str(text if text is not None else ""))
+    return mended_tags(_UNPRINTABLE.sub("", text))
+
+
+_TAG_OPEN = re.compile(r"\[\[\s*MATH_(?:INLINE|BLOCK)\s*:")
+
+
+def mended_tags(text: str) -> str:
+    """Every [[MATH_…: …]] tag closed. PW AI sometimes ends one with "}}]" for "}]]", a brace too many
+    and a bracket too few (run 141, 15 Dec 2026: the copy printed "[[MATH_INLINE: \\frac{…}{…}}]." as
+    raw text). The brace that closes nothing, before a single "]", is that missing "]". A tag still open
+    after that loses its opening, so its LaTeX is read as bare LaTeX (math_markup), never printed raw."""
+    if "[[" not in text or not _TAG_OPEN.search(text):
+        return text
+    opens = list(_TAG_OPEN.finditer(text))
+    for index in range(len(opens) - 1, -1, -1):          # last first: a change never moves an earlier tag
+        start, body = opens[index].start(), opens[index].end()
+        limit = opens[index + 1].start() if index + 1 < len(opens) else len(text)
+        close = text.find("]]", body)
+        if 0 <= close < limit:
+            continue
+        depth, at, mended = 0, body, False
+        while at < limit:
+            char = text[at]
+            if char == "\\":
+                at += 2
+                continue
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth < 0 and text[at + 1:at + 2] == "]":
+                    text = text[:at] + "]]" + text[at + 2:]
+                    mended = True
+                    break
+            at += 1
+        if not mended:
+            text = text[:start] + text[body:].lstrip()
+    return text
 
 
 def printable_all(value):
@@ -219,13 +261,17 @@ _SIGNS = "+-" + MINUS
 # The signs are escaped: "[+-−]" is a range from + to − that holds every letter and digit, so "d^2y"
 # read as d to the power "2y" (the user, 14 Dec 2026: "x d²ʸ/dx²").
 _SIGN_SET = "[" + re.escape(_SIGNS) + "]"
-_SUB = re.compile(r"_(?:\{([^{}]*)\}|(\d+)|([A-Za-z]))")
-_SUP = re.compile(r"\^(?:\{([^{}]*)\}|(\d+" + _SIGN_SET + r"?)|(" + _SIGN_SET + r")|([A-Za-z]))")
+# a script's braces may hold one script of their own: E°_{Sn^{2+}/Sn} (row 36, 15 Dec 2026: printed as written)
+_BRACED = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
+_SUB = re.compile(r"_(?:" + _BRACED + r"|(\d+)|([A-Za-z]))")
+_SUP = re.compile(r"\^(?:" + _BRACED + r"|(\d+" + _SIGN_SET + r"?)|(" + _SIGN_SET + r")|([A-Za-z]))")
 _BLANK = re.compile(r"_{2,}")
+_INNER_SCRIPT = re.compile(r"[\^_]\{([^{}]*)\}|[\^_](?=\w)|[{}]")
 
 
 def _script_text(value: str) -> str:
-    return value.replace("-", MINUS)
+    """A script's characters; a script inside it is printed in it (a Word run holds one level)."""
+    return _INNER_SCRIPT.sub(lambda m: m.group(1) or "", value).replace("-", MINUS)
 
 
 def _plain_runs(text: str, bold: bool) -> list[Run]:
@@ -288,6 +334,9 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
             return match[0]                 # a date or a chain of divisions
         if _in_script(match.string, match.start()):
             return match[0]                 # "(4 - x)^{1/3}": the power stays whole, a superscript "1/3"
+        if (re.fullmatch(r"[A-Za-z]", match[1]) and re.search(r"(?:\d\s+|^\s+)$", match.string[:match.start()])
+                and re.search(r"\s[/⁄]|[/⁄]\s", match[0])):
+            return match[0]                 # "16⅔ m / 16.67 m": a quantity's unit, then another quantity (row 38)
         return tag(rf"\frac{{{term(match[1])}}}{{{term(match[2])}}}")
 
     def exponent(match):

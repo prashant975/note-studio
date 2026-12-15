@@ -41,7 +41,9 @@ def latex_escapes(text: str) -> str:
             return match.group(0)
         if head in "bfnrt":
             word = found if len(found) > 1 else ""
-            latex = (head in "bfr" and word) or word in _TAB_COMMANDS or word in _NEWLINE_COMMANDS
+            # every \text… command ("\textpi", "\textsum": run 141, 15 Dec 2026, printed "extpi")
+            latex = ((head in "bfr" and word) or word in _TAB_COMMANDS or word in _NEWLINE_COMMANDS
+                     or (head == "t" and word.startswith("text")))
             return "\\\\" + found if latex else match.group(0)
         return "\\\\" + found                    # not a JSON escape at all: a LaTeX command or symbol
     return _ESCAPE.sub(fix, text)

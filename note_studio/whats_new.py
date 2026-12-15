@@ -27,6 +27,14 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-15-answer-copy-parts", title="Answer copies: a diagram in every part, a clear Problem column", steps=[
+        dict(title="Each part keeps its own diagram", href="/new", icon="file-text",
+             text="In a file that sets every part in its own box, such as Question 3 (iii), the diagram drawn in that part is printed in that part's answer. An OR choice printed as (b) [OR] is taken from the file, and numbers such as 0.6990 or 34.5 are never cut."),
+        dict(title="Maths prints as the file has it", href="/new", icon="check",
+             text="Stacked fractions keep their whole top and bottom lines and their powers, and symbols such as π print as symbols, never as letters or code."),
+        dict(title="The Problem column lists only what to fix", href="/automation#answers", icon="check",
+             text="A note about marks the file itself does not print stays on the run page. A row says Done, needs a look only when someone must change something in the copy."),
+    ]),
     dict(id="2026-12-15-answer-copy-pictures", title="Answer copies: every picture kept, no page headings", steps=[
         dict(title="Every picture of your file is in the copy", href="/new", icon="file-text",
              text="A map, a photograph or a figure in your solved file is always placed in its own answer, where the file has it, from a PDF or a Word file. A page's heading, footer or paper code is never printed inside an answer."),

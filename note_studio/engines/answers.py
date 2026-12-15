@@ -409,6 +409,11 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
                 taken = [{"check": "Taken from the file itself", "result": "ok",
                           "detail": "The reading left these out, so they were taken from the file's own text and "
                                     "drawings, word for word: " + ", ".join(words) + "."}]
+        from ..answers.paper import first_part_named, in_order
+
+        # named as the file names it before the reading is checked against the file (row 63, 15 Dec 2026: the
+        # check reported "2" merging 2.(i) and 2.(ii) after the copy already printed them apart)
+        found, key_found, named_first = first_part_named(found, key_found)
         coverage_step, final_step = _quality_steps()
         before = (found, key_found)
         found, key_found, covered = coverage_step.ensure(
@@ -437,8 +442,12 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
             taken.append({"check": "Pictures of the file", "result": "ok",
                           "detail": "The reading did not point at these pictures of the file, so they were put in "
                                     "the solutions they sit in: Q." + ", Q.".join(pictured) + "."})
-        from ..answers.paper import in_order
-
+        found, key_found, renamed = first_part_named(found, key_found)
+        renamed = named_first + [n for n in renamed if n not in named_first]
+        if renamed:
+            taken.append({"check": "Question numbers", "result": "ok",
+                          "detail": "Read as the whole question beside its own parts, so named as the file names it: Q."
+                                    + ", Q.".join(renamed) + "."})
         found, moved = in_order(found)
         if moved:
             taken.append({"check": "Order of the questions", "result": "ok",

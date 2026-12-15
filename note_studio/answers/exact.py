@@ -22,7 +22,13 @@ _WORD = re.compile(r"[A-Za-zऀ-ॿ]{2,}")
 # Words the copy format itself prints around verified content.
 FORMAT_WORDS = {"main", "or", "question", "ans", "मुख्य", "अथवा", "प्रश्न"}
 _LEAD = re.compile(r"^\s*([^:：]{2,70}?)\s*[:：]\s+(\S.*)$", re.S)
-_STEP = re.compile(r"^\s*(?:step\s*)?(\d{1,2})\s*[.):]\s*(.+)$", re.I | re.S)
+# A numbered step: "1. Draw …", "2) Find …", "Step 3: …". Not a number that goes on ("0.6990 = …", "12.5 cm")
+# and not the end of a line the file wrapped ("3) = 0 ⇒ x = 3"): row 36 printed "0." as a step number and
+# then "6990 = …", row 37 an auto-numbered "3. = 0" (15 Dec 2026).
+_STEP = re.compile(r"^\s*(?:step\s*)?(\d{1,2})\s*[.):](?!\d)(?!\s*[=+\-−×÷*/<>≤≥≠≈⇒→⇔)\]}^_,;.])\s*(.+)$",
+                   re.I | re.S)
+# The end of a line that goes on in the next one: an operator or an open bracket ("… ⇒ (x + 7)(x −" / "3) = 0").
+_GOES_ON = re.compile(r"[=+\-−×÷/<>≤≥≠≈⇒→⇔(\[{]\s*$")
 _EQUATION = re.compile(r"^\s*\[\[\s*MATH_BLOCK\s*:.*\]\]\s*$", re.S)
 
 
@@ -116,14 +122,35 @@ def _block(point: str) -> dict:
     return {"type": "bullet", "label": "", "text": text} if dotted else {"type": "text", "text": text}
 
 
+def _wrapped(before: str, line: str) -> bool:
+    """Is ``line`` the rest of ``before``, a line the file's page width broke (row 37, 15 Dec 2026:
+    "… ⇒ (x + 7)(x −" then "3) = 0 ⇒ x = 3, −7.")? Only a line with no dot or number of its own, after
+    one that ends on an operator or leaves a bracket open."""
+    if not before or _BULLET.match(line) or _STEP.match(line):
+        return False
+    text = _BULLET.sub("", before).rstrip()
+    if text.count("[[") != text.count("]]"):
+        return False                                    # inside a formula tag: not this kind of break
+    if _GOES_ON.search(text):
+        return True
+    # a bracket left open, closed by a line that carries on the maths ("3) = 0"), not a new sentence
+    first = line.lstrip()[:1]
+    return text.count("(") > text.count(")") and bool(first) and (first.isdigit() or first.islower() or first in ")]=+−-")
+
+
 def _point_blocks(points) -> list[dict]:
-    """The file's points as blocks, in order; a point of several lines becomes a block per line."""
-    blocks = []
+    """The file's points as blocks, in order; a point of several lines becomes a block per line, and a
+    line the page width broke is joined back to the line it belongs to (its words untouched)."""
+    lines: list[str] = []
     for point in points or []:
         for line in str(point or "").split("\n"):
-            if _BULLET.sub("", line).strip():
-                blocks.append(_block(line))
-    return blocks
+            if not _BULLET.sub("", line).strip():
+                continue
+            if lines and _wrapped(lines[-1], line):
+                lines[-1] = f"{lines[-1].rstrip()} {line.strip()}"
+            else:
+                lines.append(line)
+    return [_block(line) for line in lines]
 
 
 def _figure_block(ref: dict) -> dict:

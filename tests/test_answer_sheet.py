@@ -280,12 +280,13 @@ def test_make_needs_a_folder_and_a_row_to_make(google):
 
 
 # ------------------------------------------------------------ the run
-def _copy(folder: Path, verdict="passed", state="complete"):
+def _copy(folder: Path, verdict="passed", state="complete", checks=None):
     word, pdf = folder / "CBSE_Class10_Science_2020_Answer_Copy.docx", folder / "CBSE_Class10_Science_2020_Answer_Copy.pdf"
     word.write_bytes(b"PK-word")
     pdf.write_bytes(PDF_BYTES)
-    checks = [{"check": "Every question of the file read", "result": "attention", "detail": "Questions 4 to 9 missing."}] \
-        if verdict != "passed" else []
+    if checks is None:
+        checks = [{"check": "Every question of the file read", "result": "attention",
+                   "detail": "Questions 4 to 9 missing."}] if verdict != "passed" else []
     return answers_engine.Result(
         state=state, outputs=[{"path": str(word), "label": "Word file", "kind": "docx"},
                               {"path": str(pdf), "label": "PDF", "kind": "pdf"}] if state == "complete" else [],
@@ -301,7 +302,7 @@ def made(monkeypatch):
 
     def make(paper, key, folder, settings, **_kw):
         seen["calls"].append({"paper": paper, "key": key, "title": settings.title})
-        return _copy(Path(folder), seen["verdict"], seen["state"])
+        return _copy(Path(folder), seen["verdict"], seen["state"], seen.get("checks"))
 
     monkeypatch.setattr(answer_service.answers_engine, "make", make)
     return seen
@@ -370,6 +371,26 @@ def test_a_copy_that_needs_a_look_says_so_in_its_row(google, made):
     assert google.text(2, 7) == answer_sheet.LOOK
     assert google.text(2, 10) == "Every question of the file read: Questions 4 to 9 missing."
     assert any(google.path_of(k).startswith("CBSE/Class 10/Science/") for k in google.drive)
+
+
+def test_notes_about_the_files_marks_stay_on_the_run_page_and_out_of_the_sheet():
+    """15 Dec 2026: 27 of the 40 rows marked "needs a look" said only that the file prints no marks, or that a
+    paper's choices add up to more than its maximum; the copy prints the marks the file prints."""
+    report = {"checks": [
+        {"check": "Marks", "result": "attention", "detail": "No marks were read for question 30."},
+        {"check": "Part marks", "result": "attention", "detail": "Question 9: the parts add up to 7.5 marks."},
+        {"check": "Every question answered", "result": "ok", "detail": "All answered."},
+        {"check": "Every part answered", "result": "attention", "detail": "Q.28: no answer found for part (b)"}]}
+    assert answer_sheet.problems(report) == ["Every part answered: Q.28: no answer found for part (b)"]
+    assert answer_sheet.problems({"checks": report["checks"][:3]}) == []
+
+
+def test_a_copy_whose_only_notes_are_about_marks_is_done_in_its_row(google, made):
+    made["verdict"] = "needs_attention"
+    made["checks"] = [{"check": "Marks", "result": "attention", "detail": "No marks were read for question 1."}]
+    run = _queued_run(google, board="", klass="", subject="")
+    answer_service.execute(run)
+    assert google.text(2, 7) == answer_sheet.DONE and google.text(2, 10) == ""
 
 
 def test_a_paper_drive_will_not_open_fails_the_row_in_plain_words(google, made):

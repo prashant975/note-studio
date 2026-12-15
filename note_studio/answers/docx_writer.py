@@ -310,6 +310,9 @@ KIT_SYMBOLS = {
     "hookleftarrow": "↩", "circledcirc": "⊚", "checkmark": "✓", "dagger": "†", "ddagger": "‡",
     "varpi": "ϖ", "varsigma": "ς", "digamma": "ϝ", "complement": "∁", "surd": "√", "backslash": "\\",
     "lessdot": "⋖", "gtrdot": "⋗", "therefore": "∴", "because": "∵",
+    # text-mode symbols PW AI writes inside \text{…} (run 141, 15 Dec 2026: "\text{\textpi} R^2 H")
+    "textpi": "π", "textsum": "∑", "textsurd": "√", "textdegree": "°", "texttimes": "×", "textdiv": "÷",
+    "textpm": "±", "textmu": "μ", "textminus": "−",
 }
 _KIT_NOT = {"=": "≠", "equiv": "≢", "in": "∉", "subset": "⊄", "supset": "⊅", "sim": "≁", "cong": "≇",
             "parallel": "∦", "mid": "∤", "<": "≮", ">": "≯", "leq": "≰", "geq": "≱", "exists": "∄"}
@@ -347,6 +350,9 @@ _TEXT_WRAP = re.compile(r"\\(text|textrm|textnormal|textup|textbf|textit|textsf|
                         r"operatorname|mbox)\s*\{")
 _BOLD_WRAPS = {"textbf", "mathbf"}
 _DEGREE = re.compile(r"\^\s*(?:\{\s*\\circ\s*\}|\\circ(?![A-Za-z]))|\\degree(?![A-Za-z])")
+# A root typed as "√" inside an equation: Google prints that whole equation large on a line of its own (row 38,
+# 15 Dec 2026: x = 50/√3 m); written as \sqrt it stays in the line. The root's own number, letter or group.
+_ROOT_SIGN = re.compile(r"√\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|\(([^()]*)\)|(\d+(?:\.\d+)?)|(\\[A-Za-z]+)|([A-Za-z]))")
 _WORD = re.compile(r"(?<![\\A-Za-z])(?:[A-Z][a-z]{2,}|HCF|LCM|LHS|RHS|CSA|TSA)(?![A-Za-z])")
 _UNIT = re.compile(r"(?<=[\d}])\s*(cm|mm|km|kg|mg|mL|ml|min|hrs|hr|sec)(?![A-Za-z])")
 _PIECE = re.compile(r"\\[A-Za-z]+|\\.|\s+|.", re.S)
@@ -391,6 +397,7 @@ def prepare_latex(latex: str) -> tuple[str, list[tuple[str, bool]]]:
             pieces.append(hold(inner, found.group(1) in _BOLD_WRAPS))
         pos = min(end, len(text))
     text = _DEGREE.sub("°", "".join(pieces))
+    text = _ROOT_SIGN.sub(lambda m: r"\sqrt{" + next(g for g in m.groups() if g is not None) + "}", text)
     text = _UNIT.sub(lambda m: hold(" " + m.group(1)), text)
     text = _WORD.sub(lambda m: hold(m.group(0)), text)
     text = kit_symbols(text).replace("~", " ")
@@ -552,8 +559,9 @@ _MATHTEXT = {"implies": r"\;\Longrightarrow\;", "impliedby": r"\;\Longleftarrow\
 
 
 def for_mathtext(latex: str) -> str:
-    """LaTeX as the formula pictures can draw it (\\implies is ⟹, \\cosec a word, no box)."""
-    return _COMMAND.sub(lambda m: _MATHTEXT.get(m.group(1), m.group(0)), str(latex or ""))
+    """LaTeX as the formula pictures can draw it (\\implies is ⟹, \\cosec a word, no box, a typed √ a root)."""
+    latex = _ROOT_SIGN.sub(lambda m: r"\sqrt{" + next(g for g in m.groups() if g is not None) + "}", str(latex or ""))
+    return _COMMAND.sub(lambda m: _MATHTEXT.get(m.group(1), m.group(0)), latex)
 
 
 def maths_as_text(latex: str) -> str:

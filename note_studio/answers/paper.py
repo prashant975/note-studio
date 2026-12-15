@@ -441,6 +441,41 @@ def _raw_joined(first: dict, again: dict) -> dict:
     return joined
 
 
+def first_part_named(paper: dict, key: dict | None) -> tuple[dict, dict | None, list[str]]:
+    """(PAPER, KEY, the numbers renamed): a question read as its bare number ("2") beside its own parts ("2.(ii)")
+    is the part the key answers and the paper does not have ("2.(i)"), and the bare number's answer, read
+    across both parts, is dropped (row 63, 15 Dec 2026: Q.2.(i) was printed as "2" with Q.2.(ii)'s letter
+    merged into it, and the file's own Q.2.(i) answer was left out). No AI."""
+    answers = key.get("answers") if isinstance(key, dict) and isinstance(key.get("answers"), dict) else None
+    questions = list(paper.get("questions") or [])
+    if not answers or not questions:
+        return paper, key, []
+    held = {bare_number(q.get("number")) for q in questions}
+    unread = [n for n in answers if bare_number(n) not in held]
+    renamed: list[str] = []
+    answers = dict(answers)
+    for index, question in enumerate(questions):
+        number = str(question.get("number") or "")
+        base = _value_base(number)
+        if not base or bare_number(number) != base or question.get("parts") or str(question.get("text") or "").strip():
+            continue
+        siblings = [q for q in questions if q is not question and _value_base(q.get("number")) == base]
+        named = [n for n in unread if _value_base(n) == base and n not in renamed]
+        if not siblings or len(named) != 1:
+            continue
+        questions[index] = {**question, "number": named[0]}
+        answers.pop(number, None)
+        renamed.append(named[0])
+    if not renamed:
+        return paper, key, []
+    return {**paper, "questions": questions}, {**key, "answers": answers}, renamed
+
+
+def _value_base(number) -> str:
+    found = re.search(r"\d+", str(number or ""))
+    return found.group() if found else ""
+
+
 def in_order(paper: dict) -> tuple[dict, list[str]]:
     """(the paper, the numbers moved): a few questions that were read out of their place are put back
     where their numbers say, each under the section of the questions now around it. A second reading
@@ -986,7 +1021,8 @@ def normalise_key(raw: dict, paper: dict, *, file: str = "key", source=None) -> 
 
 # --------------------------------------------------------------------------- check
 _NUMBERING = re.compile(r"^([A-Za-z]{0,2})[-\s]?(\d+)\s*\(?([A-Za-z]?)\)?$")
-_PART_NUMBERING = re.compile(r"(?<![\w.(])(\d{1,3})\s*\(")
+# "1(a)", and "1.1", "1.I", "1.(v)" (rows 49, 50, 58, 63, 15 Dec 2026): a question's number before its part
+_PART_NUMBERING = re.compile(r"(?<![\w.(])(\d{1,3})\s*(?:\(|\.\s*(?:\d|[ivxlIVXL]+\b|\())")
 
 
 def _counted_marks(question: dict):

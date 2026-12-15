@@ -646,6 +646,9 @@ def test_check_a_file_numbered_by_part_and_printing_no_marks_raises_no_alarm():
                                                     "detail": "Questions 1(a) & 1(b) to 8(a) are all there, in order."}]
     assert _by_check(found, "Marks") == [{"check": "Marks", "result": "advice",
                                          "detail": "The file prints no marks for its questions."}]
+    # English papers number their parts "1.1", "1.I", "1.(v)" (rows 49, 50, 58, 63): question 1 is there.
+    for dotted in (["1.1", "1.2", "2.1", "2.2", "3"], ["1.I", "1.II", "2.I", "3"], ["1.(i)", "1.(v)", "2", "2.(ii)", "3.(i)"]):
+        assert _by_check(paper.check(_paper([_q(n, 0) for n in dotted]), None), "Question numbers")[0]["result"] == "ok"
     gap = paper.check(_paper([_q("1(a) & 1(b)", 0), _q("4(i)(a)", 0)]), None)
     assert "Questions 2 and 3 were not found" in _by_check(gap, "Question numbers")[0]["detail"]
     some = paper.check(_paper([_q("1", 2), _q("2", 0)], max_marks=2), None)
@@ -763,3 +766,27 @@ def test_a_paper_whose_numbers_do_not_run_upward_keeps_the_order_it_was_read_in(
     mixed = _placed(*[(str(n), "A", 0) for n in (5, 6, 7, 8, 1, 2, 3, 4)])
     assert paper.in_order(mixed) == (mixed, [])
     assert paper.in_order({"questions": []}) == ({"questions": []}, [])
+
+
+def test_a_bare_number_read_beside_its_own_parts_is_the_part_the_key_answers():
+    # row 63, 15 Dec 2026: the file labels Q.2.(i) as just "2"; the reading kept "2" and "2.(ii)", the key read
+    # "2", "2.(i)" and "2.(ii)", so Q.2.(i)'s own answer was left out and "2" mixed both parts.
+    found = {"questions": [{"number": "1", "text": ""}, {"number": "2", "text": ""},
+                           {"number": "2.(ii)", "text": ""}, {"number": "3", "text": ""}]}
+    key = {"answers": {"1": {"answer": "a"}, "2": {"answer": "both"}, "2.(i)": {"answer": "first"},
+                       "2.(ii)": {"answer": "second"}, "3": {"answer": "c"}}}
+    named, key_named, renamed = paper.first_part_named(found, key)
+    assert renamed == ["2.(i)"]
+    assert [q["number"] for q in named["questions"]] == ["1", "2.(i)", "2.(ii)", "3"]
+    assert "2" not in key_named["answers"] and key_named["answers"]["2.(i)"] == {"answer": "first"}
+    assert [q["number"] for q in found["questions"]] == ["1", "2", "2.(ii)", "3"]     # the reading is not changed
+    # a question with its own parts or words, a number with no siblings, or two unread parts: left as read
+    for question in ({"number": "2", "parts": ["(a)"]}, {"number": "2", "text": "Explain."}):
+        same = {"questions": [question, {"number": "2.(ii)"}]}
+        assert paper.first_part_named(same, key) == (same, key, [])
+    alone = {"questions": [{"number": "2"}, {"number": "3"}]}
+    assert paper.first_part_named(alone, key) == (alone, key, [])
+    two = {"answers": {"2": {}, "2.(i)": {}, "2.(iii)": {}, "2.(ii)": {}}}
+    pair = {"questions": [{"number": "2"}, {"number": "2.(ii)"}]}
+    assert paper.first_part_named(pair, two) == (pair, two, [])
+    assert paper.first_part_named(pair, None) == (pair, None, [])

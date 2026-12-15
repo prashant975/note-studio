@@ -1025,15 +1025,12 @@ def write(get_session, models: list[str], paper: dict, key: dict | None, sources
 
 
 # --------------------------------------------------------------------------- 6 verified words kept
-EXACT = "answers-exact.json"
-EXACT_NOTE = ("These questions were answered before, but the answer changed the file's verified words. Write them "
-              "again: the file's words exactly, only arranged in the format. What changed:\n{changes}")
-
-
 def _verified(request, paper: dict, key: dict | None, entries: dict, folder: Path, system_text: str,
               say, made: set | None = None) -> tuple[dict, dict]:
     """(entries, what was done) - every answer the file solves keeps the file's words exactly: a changed
-    one is asked once more, then printed from the file itself (exact.py)."""
+    one is printed from the file itself (exact.py), with no second asking. Row 24, 15 Dec 2026: asking
+    PW AI again for 18 reworded answers, 6 at a time, ran for over twenty minutes, and what still
+    differed was printed from the file in the end anyway."""
     language = language_of(paper)
     kept = {"checked": [], "asked_again": [], "from_file": []}
     changed = []
@@ -1050,42 +1047,9 @@ def _verified(request, paper: dict, key: dict | None, entries: dict, folder: Pat
             changed.append((question, found, exact.problem_words(missing, added)))
     if not changed:
         return entries, kept
-    note = EXACT_NOTE.format(changes="\n".join(f"Q.{q['number']}: {words}" for q, _found, words in changed))
-    ident = _hash({"system": _hash(system_text), "paper": _hash(paper), "key": _hash(key), "note": note})
-    path = Path(folder) / EXACT
-    try:
-        again = json.loads(path.read_text(encoding="utf-8"))
-        again = again if again.get("identity") == ident else None
-    except (OSError, ValueError, AttributeError):
-        again = None
-    if again is None:
-        say(f"Asking again for {len(changed)} answer(s) that changed the file's words")
-        group = [q for q, _found, _words in changed]
-        found_entries: dict = {}
-        try:
-            for start in range(0, len(group), 6):
-                part = group[start:start + 6]
-                more, _doubts = _asked(_with_note(request(), note), "answers again", part)
-                found_entries.update(more)
-        except AIError as exc:
-            if exc.code in ("budget", "sign_in"):
-                raise
-        again = {"identity": ident, "questions": list(found_entries.values())}
-        path.write_text(json.dumps(again, ensure_ascii=False, indent=1), encoding="utf-8")
-    redone = {number_key(e.get("number")): e for e in again.get("questions") or [] if isinstance(e, dict)}
+    say(f"Setting {len(changed)} answer(s) in the file's own words (no AI needed)")
     for question, found, _words in changed:
         number = number_key(question["number"])
-        entry = redone.get(number)
-        if entry is not None and exact.differences(entry, found) == ([], []):
-            entries[number] = entry
-            kept["asked_again"].append(str(question["number"]))
-        else:
-            entries[number] = exact.from_key(entries[number], question, found, language)
-            kept["from_file"].append(str(question["number"]))
+        entries[number] = exact.from_key(entries[number], question, found, language)
+        kept["from_file"].append(str(question["number"]))
     return entries, kept
-
-
-def _with_note(request: _Request, note: str) -> _Request:
-    from dataclasses import replace
-
-    return replace(request, note=note)

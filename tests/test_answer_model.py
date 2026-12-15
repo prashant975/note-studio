@@ -24,6 +24,23 @@ def test_chemistry_scripts_and_charges():
     assert model.plain("Cu^{2+}", "flat") == "Cu2+"
 
 
+def test_a_script_holding_a_script_prints_as_one_script():
+    # row 36, 15 Dec 2026: "E°_{Sn^{2+}/Sn}" printed as written, braces and all
+    assert _looks("E°_{Sn^{2+}/Sn} − E°_{Zn^{2+}/Zn}") == [
+        ("E°", False, "", ""), ("Sn2+/Sn", False, "sub", ""), (" − E°", False, "", ""), ("Zn2+/Zn", False, "sub", "")]
+    assert _looks("x_{a_{1}}") == [("x", False, "", ""), ("a1", False, "sub", "")]
+    assert _looks("Fill in ____ here") == [("Fill in ____ here", False, "", "")]
+
+
+def test_a_quantity_and_its_unit_before_a_spaced_slash_is_no_fraction():
+    # row 38, 15 Dec 2026: "(or 16⅔ m / 16.67 m)" printed 16⅔ then m over 16.67, then m
+    kept = model.math_markup("(or 16 [[MATH_INLINE: \\frac{2}{3}]] m / 16.67 m)", plain_math=True)
+    assert kept.endswith("]] m / 16.67 m)") and kept.count("\\frac") == 1
+    assert model.math_markup("speed = 20 m / 4 s", plain_math=True) == "speed = 20 m / 4 s"
+    assert "\\frac{x}{3}" in model.math_markup("y = 2 x/3", plain_math=True)
+    assert "\\frac{a}{b}" in model.math_markup("so a / b = 2", plain_math=True)
+
+
 def test_bold_markers_keep_scripts_bold():
     assert _looks("**Cu^{2+}** ions") == [("Cu", True, "", ""), ("2+", True, "sup", ""), (" ions", False, "", "")]
     assert all(r.bold for r in model.runs("H_2SO_4 is an acid", bold=True))
@@ -117,3 +134,28 @@ def test_maths_markup_from_the_cisce_copy_keeps_labels_scripts_and_brackets():
     assert looks(r"[[MATH_INLINE: x \in [0, \frac{3}{2}]]], so") == [
         (r"x \in [0, \frac{3}{2}]", "", "inline"), (", so", "", "")]
     assert "".join(r.text for r in model.runs("y = m⁡(x - x_1)")) == "y = m(x - x1)"
+
+
+def test_a_formula_tag_left_open_is_closed_and_never_printed_raw():
+    """Run 141 (15 Dec 2026): PW AI ended a tag with "}}]" for "}]]", and the copy printed
+    "[[MATH_INLINE: \\frac{…}{…}}]." as raw text."""
+    text = (r"LHS = [[MATH_INLINE: \frac{a}{b}]] + [[MATH_INLINE: \frac{\text{sin}^2 A}{\text{sin } A - "
+            r"\text{cos } A}}]. Then [[MATH_INLINE: x^2]] = 4")
+    mended = model.printable(text)
+    assert r"\text{cos } A}]]. Then" in mended
+    runs = model.runs(mended)
+    assert [r.text for r in runs if r.math] == [r"\frac{a}{b}", r"\frac{\text{sin}^2 A}{\text{sin } A - \text{cos } A}",
+                                                "x^2"]
+    assert not any("MATH" in r.text for r in runs if not r.math)
+    # nothing to mend it with: the opening goes, and the LaTeX is read as bare LaTeX
+    runs = model.runs(model.printable(r"so [[MATH_INLINE: \frac{1}{2} + x and more"))
+    assert not any("MATH" in r.text for r in runs) and any(r.math for r in runs)
+    whole = r"[[MATH_INLINE: x \in [0, \frac{3}{2}]]], so"
+    assert model.printable(whole) == whole
+
+
+def test_a_text_command_read_as_a_tab_is_put_back():
+    """Run 141 (15 Dec 2026): "\\text{\\textpi}" saved as "\\text{" + tab + "extpi}", printed "extpi"."""
+    assert model.printable("\\frac{\\text{\textpi} R^2 H}{\\text{\textsum} f_i} \\text{\textsurd}3") == \
+        r"\frac{\text{\textpi} R^2 H}{\text{\textsum} f_i} \text{\textsurd}3"
+    assert model.printable("Name\textra cells") == "Name\textra cells"          # a real tab stays a tab

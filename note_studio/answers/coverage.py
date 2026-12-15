@@ -135,9 +135,19 @@ def free_check(paper_src, paper: dict, key: dict | None) -> dict | None:
     if share < FREE_SHARE:
         return None
     known = set(file_words)
+    glued = [w for w in known if len(w) >= 6]        # "CSAcone": a word the file prints joined to the next
+    answers = (key or {}).get("answers") or {} if key and key.get("file") == "paper" else {}
     issues = []
-    for q, words in per_question:
-        strange = [w for w in dict.fromkeys(words) if w not in known]
+    for q, _words in per_question:
+        # Only what the copy prints is checked: the solution. An answer copy never prints the question's
+        # words (row 4, 15 Dec 2026: PW AI's guess of a solutions file's questions was reported), and an
+        # answer that holds one of the file's pictures may name what the picture shows (row 16: the map's key).
+        held = answers.get(str(q.get("number"))) or answers.get(q.get("number")) or {}
+        if not q.get("solution") or held.get("figures") or held.get("or_figures"):
+            continue
+        words = [w for s in _strings(q["solution"]) for w in exact.words(s)]
+        strange = [w for w in dict.fromkeys(words)
+                   if w not in known and not (len(w) >= 3 and any(w in g for g in glued))]
         if len(strange) > max(3, len(set(words)) // 10):
             issues.append({"page": int(q.get("page") or 0), "kind": "source_mismatch", "number": str(q.get("number") or ""),
                            "detail": "words the file does not print: " + ", ".join(strange[:10])})
@@ -296,7 +306,14 @@ def ensure(get_session: Callable[[], ai.Session], models: list[str], paper_src, 
     if saved.get("identity") == ident and saved.get("version") == VERSION:
         outcome = saved["review"]
         before = list(saved.get("repaired") or [])                 # read again already: not paid for twice
-        say("Reusing the check of the reading against the file", 15)
+        # a check the app made from the file's text costs nothing: made again, with today's rules (row 4,
+        # 15 Dec 2026: a remake kept the old check's notes about words the copy never prints)
+        fresh = free_check(paper_src, paper, key) if outcome.get("free") else None
+        if fresh is not None:
+            outcome = fresh
+            say("Checking the reading against the file's own text (no AI needed)", 15)
+        else:
+            say("Reusing the check of the reading against the file", 15)
     else:
         outcome = free_check(paper_src, paper, key)
         if outcome is not None:

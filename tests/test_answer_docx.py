@@ -767,3 +767,23 @@ def test_maths_that_reaches_far_below_its_line_gets_more_lines_and_is_never_cut(
     formulas = [p for p in google.element.body.iter(qn("w:p")) if p.xpath(".//wp:docPr[@name='formula']")]
     lines = sorted(_line(p)[1] // 433 for p in formulas)
     assert all(_line(p)[0] == "exact" for p in formulas) and lines[-1] >= 3       # the nested one, unshrunk
+
+
+def test_text_mode_symbols_print_as_symbols():
+    """Run 141 (15 Dec 2026): "\\text{\\textpi} R^2 H" printed "extpi" (and "textpi" once mended)."""
+    latex, words = docx_writer.prepare_latex(r"\frac{\text{\textpi} R^2 H}{\text{\textpi} r^2 h}")
+    assert [w for w, _ in words] == ["π", "π"]
+    assert docx_writer.kit_symbols(r"\textsum f_i + \textsurd 3") == "∑ f_i + √ 3"
+
+
+def test_a_typed_root_sign_is_drawn_as_a_root_and_stays_in_its_line():
+    """Row 38 (15 Dec 2026): "x = 50/√3 m" drawn with the typed √ was too deep for its line, so the copy
+    Google prints set it large on a line of its own; drawn as \\sqrt it sits in the line."""
+    assert docx_writer.for_mathtext(r"\frac{50}{√3}") == r"\frac{50}{\sqrt{3}}"
+    assert docx_writer.for_mathtext(r"√(7^2 − 3^2) = √40.5") == r"\sqrt{7^2 − 3^2} = \sqrt{40.5}"
+    assert docx_writer.for_mathtext(r"\frac{√x}{√\pi}") == r"\frac{\sqrt{x}}{\sqrt{\pi}}"
+    assert docx_writer.prepare_latex(r"\frac{50}{√3}")[0] == r"\frac{50}{\sqrt{3}}"
+    from note_studio.typeset import formulas
+
+    made = formulas.render(docx_writer.for_mathtext(r"\frac{50}{√3}"), 11, display=False)
+    assert docx_writer._inline_base(made) is not None
