@@ -32,6 +32,17 @@ def test_a_script_holding_a_script_prints_as_one_script():
     assert _looks("Fill in ____ here") == [("Fill in ____ here", False, "", "")]
 
 
+def test_chemistry_names_and_configurations_print_as_written():
+    # row 34, 15 Dec 2026: "E°_{Ag^+/Ag}" printed its caret, "E_cell" printed E꜀ell, "3d^54s^1" printed 3d⁵⁴s¹,
+    # and on an answer line "d_{x^2−y^2}" printed its braces
+    assert _looks("E°_{Ag^+/Ag}") == [("E°", False, "", ""), ("Ag+/Ag", False, "sub", "")]
+    assert _looks("E_cell = 3.17 V") == [("E", False, "", ""), ("cell", False, "sub", ""), (" = 3.17 V", False, "", "")]
+    assert _looks("K_sp")[1] == ("sp", False, "sub", "")
+    assert [r.text for r in model.runs("Cr (3d^54s^1); Cu 3d^104s^1; x^23") if r.script == "sup"] == ["5", "1", "10", "1", "23"]
+    line = [(r.text, r.script, r.math) for r in model.runs("e_g orbitals (d_{x^2−y^2}, d_{z^2})", True, plain_math=True)]
+    assert ("x2−y2", "sub", "") in line and ("z2", "sub", "") in line and not any(r[2] for r in line)
+
+
 def test_a_quantity_and_its_unit_before_a_spaced_slash_is_no_fraction():
     # row 38, 15 Dec 2026: "(or 16⅔ m / 16.67 m)" printed 16⅔ then m over 16.67, then m
     kept = model.math_markup("(or 16 [[MATH_INLINE: \\frac{2}{3}]] m / 16.67 m)", plain_math=True)

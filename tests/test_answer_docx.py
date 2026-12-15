@@ -787,3 +787,12 @@ def test_a_typed_root_sign_is_drawn_as_a_root_and_stays_in_its_line():
 
     made = formulas.render(docx_writer.for_mathtext(r"\frac{50}{√3}"), 11, display=False)
     assert docx_writer._inline_base(made) is not None
+
+
+def test_text_mode_symbols_in_a_formula_picture_are_drawn_as_symbols():
+    """Row 41 (15 Dec 2026): the copy Google prints drew \\text{\\textpi} as a tab box and "extpi"."""
+    assert docx_writer.for_mathtext(r"\frac{\text{\textpi} R^2 H}{\text{\textpi} r^2 h}") == \
+        r"\frac{\text{π} R^2 H}{\text{π} r^2 h}"
+    assert docx_writer.for_mathtext(r"\frac{\text{\textsum} f_i x_i}{\text{\textsum} f_i}") == \
+        r"\frac{\text{∑} f_i x_i}{\text{∑} f_i}"
+    assert docx_writer.for_mathtext(r"x_1 = \frac{1}{\text{\textsurd}3}") == r"x_1 = \frac{1}{\sqrt{3}}"

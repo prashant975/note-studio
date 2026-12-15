@@ -266,7 +266,13 @@ _BRACED = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
 _SUB = re.compile(r"_(?:" + _BRACED + r"|(\d+)|([A-Za-z]))")
 _SUP = re.compile(r"\^(?:" + _BRACED + r"|(\d+" + _SIGN_SET + r"?)|(" + _SIGN_SET + r")|([A-Za-z]))")
 _BLANK = re.compile(r"_{2,}")
-_INNER_SCRIPT = re.compile(r"[\^_]\{([^{}]*)\}|[\^_](?=\w)|[{}]")
+_INNER_SCRIPT = re.compile(r"[\^_]\{([^{}]*)\}|[\^_](?=[\w+\-−])|[{}]")     # E°_{Ag^+/Ag}: "Ag+/Ag" (row 34)
+# "E_cell", "K_sp", "v_max": a one-letter quantity's subscript is its whole short word (row 34, 15 Dec 2026:
+# "E_cell" printed E with a small c, then "ell")
+_WORD_SUB = re.compile(r"_([a-z]{2,4})(?![A-Za-z0-9])")
+_ONE_LETTER_BASE = re.compile(r"(?<![A-Za-z])[A-Za-zΑ-Ωα-ω]°?$")
+# "3d^54s^1": an orbital's electrons, then the next shell's number (row 34: printed 3d⁵⁴s¹)
+_ORBITAL_BEFORE = re.compile(r"\d[spdf]$")
 
 
 def _script_text(value: str) -> str:
@@ -286,20 +292,28 @@ def _plain_runs(text: str, bold: bool) -> list[Run]:
             continue
         char = text[pos]
         found = None
+        end = 0
         if char == "_":
             found = _SUB.match(text, pos)
             script = "sub"
+            word = _WORD_SUB.match(text, pos)
+            if word and _ONE_LETTER_BASE.search("".join(buffer) or text[:pos]):
+                found = word
         elif char == "^":
             found = _SUP.match(text, pos)
             script = "sup"
         if found:
             value = next(g for g in found.groups() if g is not None)
+            end = found.end()
+            if (script == "sup" and found.lastindex == 2 and value.isdigit() and len(value) >= 2
+                    and text[end:end + 1] in tuple("spdf") and _ORBITAL_BEFORE.search(text[:pos])):
+                value, end = value[:-1], end - 1          # 3d^54s^1: 3d⁵ then 4s¹
             if buffer:
                 out.append(Run("".join(buffer), bold))
                 buffer = []
             if value:
                 out.append(Run(_script_text(value), bold, script))
-            pos = found.end()
+            pos = end
             continue
         buffer.append(char)
         pos += 1
@@ -342,6 +356,8 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
     def exponent(match):
         if _ELEMENT.fullmatch(match[1]) and _CHARGE_END.match(match.string, match.end()):
             return match[0]                 # retain the sign in ionic charges such as O^2-
+        if _in_script(match.string, match.start()):
+            return match[0]                 # "d_{x^2−y^2}": inside a script, the script prints it (row 34)
         return tag(power(*match.groups()))
 
     def tex_text(match):

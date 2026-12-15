@@ -314,6 +314,8 @@ KIT_SYMBOLS = {
     "textpi": "π", "textsum": "∑", "textsurd": "√", "textdegree": "°", "texttimes": "×", "textdiv": "÷",
     "textpm": "±", "textmu": "μ", "textminus": "−",
 }
+_TEXT_SYMBOL = re.compile(r"\\(" + "|".join(sorted((k for k in KIT_SYMBOLS if k.startswith("text")), key=len,
+                                                    reverse=True)) + r")(?![A-Za-z])")
 _KIT_NOT = {"=": "≠", "equiv": "≢", "in": "∉", "subset": "⊄", "supset": "⊅", "sim": "≁", "cong": "≇",
             "parallel": "∦", "mid": "∤", "<": "≮", ">": "≯", "leq": "≰", "geq": "≱", "exists": "∄"}
 _COMMAND = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])")
@@ -560,7 +562,10 @@ _MATHTEXT = {"implies": r"\;\Longrightarrow\;", "impliedby": r"\;\Longleftarrow\
 
 def for_mathtext(latex: str) -> str:
     """LaTeX as the formula pictures can draw it (\\implies is ⟹, \\cosec a word, no box, a typed √ a root)."""
-    latex = _ROOT_SIGN.sub(lambda m: r"\sqrt{" + next(g for g in m.groups() if g is not None) + "}", str(latex or ""))
+    # \textpi inside \text{…} is read as a tab and "extpi" by the formula pictures (row 41, 15 Dec 2026)
+    latex = _TEXT_SYMBOL.sub(lambda m: KIT_SYMBOLS[m.group(1)], str(latex or ""))
+    latex = re.sub(r"\\text\s*\{\s*√\s*\}", "√", latex)            # \text{\textsurd}3: a root of 3
+    latex = _ROOT_SIGN.sub(lambda m: r"\sqrt{" + next(g for g in m.groups() if g is not None) + "}", latex)
     return _COMMAND.sub(lambda m: _MATHTEXT.get(m.group(1), m.group(0)), latex)
 
 

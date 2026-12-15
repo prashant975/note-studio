@@ -74,6 +74,17 @@ question checked as printed in order in rows 29, 33, 39 and 44). The 27 wrong ro
 - `checks._parts`: two parts printed as the question's two choices, "Main: …" and "OR: …", are both answered
   (row 54's Q.10 I and II).
 
+**2026.12.15.11, from the .10 remake (16 rows: 13 clean, 34, 41 and 47 still flagged).**
+- `docx_writer.for_mathtext`: text-mode symbols (`\textpi`, `\textsum`, `\textsurd` …) are drawn as their
+  characters; matplotlib read `\text{\textpi}` as a tab and "extpi" in the formula pictures (row 41; the
+  Word equations were already right).
+- `model`: `E°_{Ag^+/Ag}` prints "Ag+/Ag" (a sign after the inner caret); "E_cell", "K_sp", "v_max" (a
+  one-letter quantity) take the whole short word as subscript; "3d^54s^1" is 3d⁵ 4s¹ (an orbital's electrons,
+  then the next shell's number); `math_markup` leaves a power inside a "_{…}" script to the script, so an
+  answer line's "d_{x^2−y^2}" no longer prints its braces (row 34).
+- A free scan of the saved answers of all 66 rows found these in rows 5, 30, 31, 33, 34, 35, 41, 43 and 46:
+  they were made again on .11.
+
 **Still open.** In the copy Google prints, a long maths line with an integral sign and several fractions can
 print a fraction out of place or over a sign (rows 37 Q.14, 47 Q.1); d²y/dx² is too tall for a line of text
 and takes a line of its own (row 47). Test prints show it only on some lines (the en dash, θ and a plain "−"
