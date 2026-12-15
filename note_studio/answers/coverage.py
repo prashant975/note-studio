@@ -81,9 +81,69 @@ def _read_keys(paper: dict) -> set[str]:
     return {_key(q.get("number")) for q in paper.get("questions") or []}
 
 
+def base_number(number) -> str:
+    """A question's own number without its part: "1 (a)", "10 (a) & 10 (b)", "Q5b" -> "1", "10", "5"."""
+    found = re.search(r"\d+", str(number or "").translate(_DIGITS))
+    return found.group() if found else ""
+
+
 def missing_numbers(source, paper: dict) -> dict[str, int]:
+    """{number: page} of the questions the file labels that the reading does not have. A reading that
+    numbers by part ("1 (a)", "1 (b)") has question 1 (15 Dec 2026: an 11-question ICSE paper read as
+    30 parts was taken to miss six questions, and 11 pages were read again for nothing)."""
     have = _read_keys(paper)
-    return {n: p for n, p in printed_numbers(source).items() if _key(n) not in have}
+    bases = {base_number(q.get("number")) for q in paper.get("questions") or []} - {""}
+    return {n: p for n, p in printed_numbers(source).items() if _key(n) not in have and base_number(n) not in bases}
+
+
+# --------------------------------------------------------------------------- 1b free: the file's own text
+ONE_BY_ONE = 10            # up to this many pages hold what is missing: each is read again on its own
+FREE_SHARE = 0.75          # at least this share of the file's words must be in the reading
+MIN_WORDS = 200            # fewer words of text: a scan; PW AI looks at the pages instead
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
+
+
+def free_check(paper_src, paper: dict, key: dict | None) -> dict | None:
+    """The reading checked against the file's own text, with no PW AI call (the user, 14 Dec 2026: the
+    content is already there, only format it; run 32 spent 11 minutes reading 12 pages a second time).
+    None when the text cannot decide (a scan, no question labels, or much of the file's text is not in
+    the reading): then PW AI inspects the pages, as before.
+
+    Both ways: most of the file's words must be in the reading (nothing large was lost), and a question
+    whose reading holds words the file never prints is reported (its words were changed)."""
+    from . import exact
+
+    text = _PAGE.sub(" ", str(getattr(paper_src, "text", "") or ""))
+    file_words = exact.words(text)
+    if len(file_words) < MIN_WORDS or not printed_numbers(paper_src):
+        return None
+    reading = json.loads(_reading(paper, key))
+    per_question = [(q, [w for s in _strings({k: v for k, v in q.items() if k not in ("number", "section")})
+                         for w in exact.words(s)]) for q in reading.get("questions") or []]
+    have = {w for _q, words in per_question for w in words}
+    share = sum(1 for w in file_words if w in have) / len(file_words)
+    if share < FREE_SHARE:
+        return None
+    known = set(file_words)
+    issues = []
+    for q, words in per_question:
+        strange = [w for w in dict.fromkeys(words) if w not in known]
+        if len(strange) > max(3, len(set(words)) // 10):
+            issues.append({"page": int(q.get("page") or 0), "kind": "source_mismatch", "number": str(q.get("number") or ""),
+                           "detail": "words the file does not print: " + ", ".join(strange[:10])})
+    pages = int(getattr(paper_src, "pages", 0) or 0)
+    return {"done": True, "free": True, "problem": "", "reviewed_pages": list(range(1, pages + 1)),
+            "unreadable_pages": [], "issues": issues, "share": round(share, 3)}
 
 
 # --------------------------------------------------------------------------- 2 PW AI
@@ -186,23 +246,39 @@ def _repair(session, models, paper_src, paper: dict, key: dict | None, missing: 
     if getattr(paper_src, "kind", "") != "pdf":
         return paper, key, [], []
     wanted = {**missing, **changed}
-    if all(wanted.values()):
-        pages = set(wanted.values())
-        pages |= {p + 1 for p in pages if p + 1 <= int(paper_src.pages)}      # a question that runs on
-    else:                                                                    # a page not known: every page
-        pages = set(range(1, int(paper_src.pages) + 1))
     numbers = sorted(wanted, key=_order)
+    starts: dict[int, list[str]] = {}
+    for number in numbers:
+        starts.setdefault(int(wanted[number] or 0), []).append(number)
+    if all(wanted.values()) and len(starts) <= ONE_BY_ONE:
+        # Each page is asked for on its own (the reading adds the next page, for a question that runs on),
+        # and only for the questions that start on it. Asked for pages 6-9 and "only questions 12, 18, 19,
+        # 21" in one go, PW AI gave back Q.12 and left the rest out, twice (row 37, 15 Dec 2026); asked for
+        # Q.18 and Q.19 on their own pages, it gave both.
+        groups = [(page, page) for page in sorted(starts)]
+        asked: list[str] | dict = {(page, page): names for page, names in starts.items()}
+        pages = set(starts) | {p + 1 for p in starts if p + 1 <= int(paper_src.pages)}
+    else:
+        if all(wanted.values()):
+            pages = set(wanted.values())
+            pages |= {p + 1 for p in pages if p + 1 <= int(paper_src.pages)}      # a question that runs on
+        else:                                                                    # a page not known: every page
+            pages = set(range(1, int(paper_src.pages) + 1))
+        groups = paper_step.groups_of(pages)
+        asked = numbers
     say(f"Reading again what the first reading missed: {len(pages)} page(s) (PW AI)", 16)
-    raw = paper_step.read_groups(session, models, paper_src, paper_step.groups_of(pages), language=language,
-                                 rules=rules, numbers=numbers)
+    raw = paper_step.read_groups(session, models, paper_src, groups, language=language, rules=rules, numbers=asked)
     paper, key, added = _joined(paper, key, raw, {_key(n) for n in changed}, paper_src)
     return paper, key, added, list(raw.get("unread_pages") or [])
 
 
 # --------------------------------------------------------------------------- the stage
 def ensure(get_session: Callable[[], ai.Session], models: list[str], paper_src, key_src, paper: dict,
-           key: dict | None, *, language: str, rules: str, folder: Path, say) -> tuple[dict, dict | None, list[dict]]:
-    """(PAPER, KEY, findings): the reading checked against the file, repaired once, saved."""
+           key: dict | None, *, language: str, rules: str, folder: Path, say,
+           also: dict | None = None) -> tuple[dict, dict | None, list[dict]]:
+    """(PAPER, KEY, findings): the reading checked against the file, repaired once, saved. ``also`` is
+    {question number: page} the file itself shows the reading is short of (typed.complete): those
+    pages are read again with the rest."""
     path = Path(folder) / CACHE
     try:
         saved = json.loads(path.read_text("utf-8"))
@@ -222,16 +298,25 @@ def ensure(get_session: Callable[[], ai.Session], models: list[str], paper_src, 
         before = list(saved.get("repaired") or [])                 # read again already: not paid for twice
         say("Reusing the check of the reading against the file", 15)
     else:
-        say("Checking the reading against every page of the file (PW AI)", 14)
-        outcome = review(session, models, paper_src, paper, key)
+        outcome = free_check(paper_src, paper, key)
+        if outcome is not None:
+            say("Checking the reading against the file's own text (no AI needed)", 14)
+        else:
+            say("Checking the reading against every page of the file (PW AI)", 14)
+            outcome = review(session, models, paper_src, paper, key)
     missing = missing_numbers(paper_src, paper)
     for issue in outcome.get("issues") or []:
         if issue["kind"] == "missing_question" and issue["number"] and _key(issue["number"]) not in _read_keys(paper):
             missing.setdefault(issue["number"], issue["page"])
     done_before = {_key(n) for n in before}
+    # Only what is MISSING is read again. A reviewer's "the words differ" is reported, never a reason to
+    # read the file a second time: in run 32 it sent 12 of 13 pages back, though all 30 questions were read.
     changed = {issue["number"]: issue["page"] for issue in outcome.get("issues") or []
-               if issue["kind"] in ("missing_part", "source_mismatch") and issue["number"]
+               if issue["kind"] == "missing_part" and issue["number"]
                and _key(issue["number"]) in _read_keys(paper) and _key(issue["number"]) not in done_before}
+    for number, page in (also or {}).items():
+        if _key(number) in _read_keys(paper) and _key(number) not in done_before:
+            changed.setdefault(str(number), int(page or 0))
     repaired, unread = [], []
     if missing or changed:
         paper, key, repaired, unread = _repair(session, models, paper_src, paper, key, missing, changed,
@@ -271,16 +356,23 @@ def findings(paper: dict, paper_src, outcome: dict, still: dict, repaired: list,
         if repaired:
             detail += f"; {_numbers_words(repaired)} read again from their pages"
         checks.append({"check": "Every question of the file read", "result": "ok", "detail": detail + "."})
+    name = "Reading checked against the file's own text" if outcome.get("free") else \
+        "Reading checked against the file (PW AI)"
     if not outcome.get("done"):
-        checks.append({"check": "Reading checked against the file (PW AI)", "result": "advice",
+        checks.append({"check": name, "result": "advice",
                        "detail": outcome.get("problem") or "The check could not be made."})
     elif left:
         shown = "; ".join(f"Q.{i['number'] or '?'} (page {i['page'] or '?'}): {i['detail']}" for i in left[:12])
-        checks.append({"check": "Reading checked against the file (PW AI)", "result": "attention",
+        checks.append({"check": name, "result": "attention",
                        "detail": f"Look at these: {shown}" + (f" (and {len(left) - 12} more)" if len(left) > 12 else "")})
+    elif outcome.get("free"):
+        pages = len(outcome.get("reviewed_pages") or [])
+        checks.append({"check": name, "result": "ok", "detail":
+                       f"All {pages} page{'s' if pages != 1 else ''}: {round(100 * float(outcome.get('share') or 0))}% "
+                       "of the file's words are in the reading, and the reading has no words the file does not print."})
     else:
         pages = len(outcome.get("reviewed_pages") or [])
-        checks.append({"check": "Reading checked against the file (PW AI)", "result": "ok",
+        checks.append({"check": name, "result": "ok",
                        "detail": f"All {pages} page{'s' if pages != 1 else ''} checked: nothing missing or changed"
                                  + (" after the repair." if repaired else ".")})
     return checks

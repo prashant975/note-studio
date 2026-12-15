@@ -265,6 +265,7 @@ def build(copy: dict, figures: dict[str, dict], out_path: Path, *, logo: bool = 
     Google Docs prints as the PDF); only where the ruled lines sit differs."""
     if not isinstance(copy, dict):
         raise model.AnswerError("The Word file was not made: the answer copy is not readable.")
+    copy = model.printable_all(copy)                 # a character Word cannot hold never stops the file
     problems = model.validate_copy(copy)
     if problems:
         raise model.AnswerError(f"The Word file was not made: {problems[0]}")

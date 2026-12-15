@@ -27,6 +27,20 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-15-answer-copy-pictures", title="Answer copies: every picture kept, no page headings", steps=[
+        dict(title="Every picture of your file is in the copy", href="/new", icon="file-text",
+             text="A map, a photograph or a figure in your solved file is always placed in its own answer, where the file has it, from a PDF or a Word file. A page's heading, footer or paper code is never printed inside an answer."),
+        dict(title="The right diagram, the right order", href="/new", icon="check",
+             text="In a file that sets each question in its own box, only the figure is taken as the diagram, not the whole box. A question that was read out of its place is put back between the questions around it."),
+        dict(title="“Needs a look” only when there is something to look at", href="/automation#answers", icon="check",
+             text="A file that numbers its questions by part, prints no marks, or lets students choose questions is no longer marked for a look. A symbol the file itself prints as an empty box no longer stops the Word file."),
+    ]),
+    dict(id="2026-12-14-answer-copy-fast", title="Answer copies from a solved file in about two minutes", steps=[
+        dict(title="Read once, then set in copy style", href="/new", icon="file-text",
+             text="A solved file is read by PW AI one time. Its answers are then set in the answer-copy style by the app itself, in the file's own words, so nothing is written again and nothing is waited for. A 13-page file takes about two minutes, not twenty."),
+        dict(title="OR parts, fractions and diagrams from your file", href="/new", icon="check",
+             text="From a typed PDF, every OR part, printed fraction and framed diagram is taken from the file itself and placed where the file has it. If PW AI misses a question, the file fills it in, with no second reading."),
+    ]),
     dict(id="2026-12-14-answer-copy-checks", title="Answer copies: word for word, and from a sheet", steps=[
         dict(title="Your solutions, only formatted", href="/new", icon="file-text",
              text="A solutions file or marking scheme you add is printed in its own words, only set out in the answer-copy style. No labels or words are added, and an answer that drifts from the file is written again or taken straight from it."),

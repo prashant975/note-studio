@@ -56,6 +56,7 @@ _CONDITION = re.compile(r"([—–-]\s*\([^()]*\))")
 _COEF_SPACE = re.compile(r"(?<![\w^_{}.·/−-])(\d+(?:\.\d+)?|\d*½)[ \t]+(?=[A-Z(\[]|e(?:\^|⁻))")
 _REACTION = re.compile(r"→|⟶|⇌|->")
 _LABELS = re.compile(r"\(\s*([^\s()]{1,4})\s*\)")
+_OWN_NUMBER = re.compile(r"^\s*\d{1,3}\s*(?=\()")
 _SCI = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:×|x|\*|\\times)\s*10\s*\^\s*\{?\s*(-?\d+)\s*\}?")
 _NUMBER = re.compile(r"(?<![\d.\w])-?\d+(?:\.\d+)?")
 _SUP_RUN = re.compile(r"[⁰¹²³⁴-⁹⁻]+")
@@ -304,6 +305,14 @@ def _labels_found(question: dict) -> set[str]:
     return found
 
 
+def _label_answered(label: str, have: set[str]) -> bool:
+    if answer.letter_key(label) in have:
+        return True
+    # A part of a part, "(क)(a)": the copy prints its two labels apart, "(क)" then "(a)".
+    pieces = [answer.letter_key(piece) for piece in _LABELS.findall(label)]
+    return len(pieces) >= 2 and all(piece in have for piece in pieces)
+
+
 def _parts(paper: dict, copied: dict) -> list[dict]:
     asked = [q for q in paper.get("questions") or [] if len(q.get("parts") or []) >= 2 and q.get("kind") not in OPTION_KINDS]
     if not asked:
@@ -315,7 +324,9 @@ def _parts(paper: dict, copied: dict) -> list[dict]:
             continue
         have = _labels_found(found)
         labels = [str(p.get("label") or "").strip() for p in question["parts"] if isinstance(p, dict)]
-        missing = [label for label in labels if label and answer.letter_key(label) not in have]
+        # A part a file labels with its question's number ("10 (a)") is answered under "(a)".
+        labels = [_OWN_NUMBER.sub("", label) for label in labels]
+        missing = [label for label in labels if label and not _label_answered(label, have)]
         if missing:
             shown = ", ".join(f"({answer.letter_key(m)})" for m in missing)
             if question.get("choose"):

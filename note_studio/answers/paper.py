@@ -66,7 +66,13 @@ How to write:
 - Formulas: subscripts with _ (H_2O), superscripts with ^ (x^2, Na^+, SO_4^{2-}, ^{235}U), braces around more than one character. Maths as [[MATH_INLINE: LaTeX]], e.g. [[MATH_INLINE: \\frac{a}{b}]]. Unicode for symbols: → ⇌ × ÷ ° Ω Δ λ μ π √ ≤ ≥ ≠ ±.
 - Leave out the general instructions, headers, footers and page numbers.
 
-answers (only when has_answers is true): one item for every question the file solves: number, answer (the final answer exactly as the file gives it; for an MCQ the option letter and its text, e.g. "(b) Displacement reaction"), points (the value points or worked steps in the file's own words, one item each; [] when none), or_answer and or_points (the same for the internal choice), figures (every diagram the file draws for that answer, given like figure). Copy them exactly; never write answers of your own."""
+answers (only when has_answers is true): one item for every question the file solves, in the file's order. The answer copy prints these items word for word, so copy every line the file prints for the question, in its order; never shorten, reword or leave a line out, and never write answers of your own:
+- number.
+- answer: the final answer exactly as the file gives it (every line of its ANSWER box for the main question, one per line); for an MCQ the option letter and its text, e.g. "(b) Displacement reaction".
+- points: the file's explanation or worked steps for the main question, one item for each bullet, step, sub-heading and equation line, with its label ("(a) Breathing Rate Difference: The amount of ..."); [] when none.
+- or_answer, or_points: the same for the internal choice: everything the file prints for this question under "OR", "OR PART" or "अथवा", and the "OR:" line of its final answer. A question the file marks "Main & OR" has both parts: never leave the OR part out. "" and [] when the question has no choice.
+- figures: every diagram the file draws in the main part's explanation, given like figure; or_figures: the same for the OR part.
+A file that prints only the solutions (each question's number and marks, then its explanation and answer) does not print the questions: give such a question text "", and never write a question from its solution."""
 
 KEY_SYSTEM = """You read an answer key, marking scheme or solutions file for a school question paper and copy its answers into JSON. The solved answer copy will follow this file exactly, so copy it; never write answers of your own.
 
@@ -77,8 +83,9 @@ Return:
   - number: the paper's number for that question, from the list of the paper's questions given after the file.
   - answer: the final answer exactly as the file writes it. For an MCQ or assertion-reason question, the option letter and its text as the file gives them, e.g. "(b) Displacement reaction". For a question with parts, each part's final answer with its label: "(a) ...; (b) ...".
   - points: the value points or worked steps exactly as the file writes them, one item each, in order, with their labels ("(a)", "Step 1"). [] when the file gives only the final answer.
-  - or_answer, or_points: the same for the question's internal choice (OR), when the file answers it; "" and [] otherwise.
-  - figures: every diagram, graph or map the file draws for this answer: <FIGURE_RULE>. [] when there are none.
+  - or_answer, or_points: the same for the question's internal choice: everything the file prints for it under "OR", "OR PART" or "अथवा", and the "OR:" line of its final answer. Never leave the OR part out when the file answers it; "" and [] otherwise.
+  - figures: every diagram, graph or map the file draws for the main answer: <FIGURE_RULE>. [] when there are none.
+  - or_figures: the same for the OR part.
 
 Rules:
 - Copy the answers and value points EXACTLY as written: never correct, reword, shorten, translate or add anything, even where you think the file is wrong.
@@ -123,7 +130,10 @@ _QUESTION = {"type": "object", "properties": {
     "required": ["number", "section", "marks", "kind", "text"]}
 _ANSWER = {"type": "object", "properties": {
     "number": _STR, "answer": _STR, "points": _STRS, "or_answer": _STR, "or_points": _STRS,
-    "figures": {"type": "array", "items": _REF_ITEM}}, "required": ["number", "answer"]}
+    "figures": {"type": "array", "items": _REF_ITEM}, "or_figures": {"type": "array", "items": _REF_ITEM}},
+    # Only these two are required: with every field required PW AI took over four minutes for two
+    # pages (14 Dec 2026). What it leaves out of a typed file is put back from the file (typed.py).
+    "required": ["number", "answer"]}
 PAPER_SCHEMA = {"type": "object", "properties": {
     "board": _STR, "class": _STR, "subject": _STR, "code": _STR, "year": _STR, "set": _STR, "time": _STR,
     "max_marks": _NUM, "language": {"type": "string", "enum": list(model.LANGUAGES)},
@@ -189,6 +199,10 @@ def read(get_session: Callable[[], ai.Session], models: list[str], paper_src, ke
         say("Reusing the question paper read by the previous attempt", 10)
         paper, key = saved["paper"], None
     else:
+        # One reading of the whole file comes first. Reading the page groups at the same time was tried
+        # on 14 Dec 2026 ("do multiple ai call at a time"): every call waits 30-60 s whatever its size,
+        # so five groups took 2 minutes where the whole file took 57 seconds, and the groups lost five
+        # questions. The groups are read only when the whole file cannot be.
         say("Reading the question paper (PW AI)", 5)
         parts = paper_src.ai_parts() + [{"text": PAPER_TASK}]
         try:
@@ -196,13 +210,17 @@ def read(get_session: Callable[[], ai.Session], models: list[str], paper_src, ke
                 "question paper", models, paper_system(paper_src, language, rules), parts, PAPER_SCHEMA,
                 max_tokens=PAPER_TOKENS))
         except model.AnswerError:
-            if len(groups_of(range(1, int(getattr(paper_src, "pages", 0) or 0) + 1))) < 2 \
-                    or getattr(paper_src, "kind", "") != "pdf":
+            groups = groups_of(range(1, int(getattr(paper_src, "pages", 0) or 0) + 1)) \
+                if getattr(paper_src, "kind", "") == "pdf" else []
+            if len(groups) < 2:
                 raise
             # A long solved paper is a very long answer: read it a few pages at a time instead.
-            say("Reading the question paper a few pages at a time (PW AI)", 6)
-            raw = read_groups(session, models, paper_src, groups_of(range(1, paper_src.pages + 1)),
-                              language=language, rules=rules)
+            say(f"Reading the question paper a few pages at a time: {len(groups)} page groups together (PW AI)", 6)
+            raw = read_groups(session, models, paper_src, groups, language=language, rules=rules)
+            left = groups_of(raw.get("unread_pages") or [])
+            if left and raw.get("questions"):
+                say(f"Reading pages {_pages_words(left)} once more (PW AI)", 7)
+                raw = _raw_joined(raw, read_groups(session, models, paper_src, left, language=language, rules=rules))
             if not raw.get("questions"):
                 raise model.AnswerError(PAPER_FAILED) from None
         paper = normalise(raw, language, name=paper_src.name, source=paper_src)
@@ -228,7 +246,11 @@ def read(get_session: Callable[[], ai.Session], models: list[str], paper_src, ke
 
 # --------------------------------------------------------------------------- a few pages at a time
 GROUP_PAGES = 4                     # pages a group reads (as concise notes read a lecture by page groups)
-GROUP_PARALLEL = 3                  # groups read at the same time
+GROUP_PARALLEL = 6                  # groups read at the same time
+HEDGE_AFTER = 100.0                 # seconds: a group still unanswered then is asked a second time, beside the
+                                    # first asking, and whichever answers first is used (a group takes 30-60 s;
+                                    # on 14 Dec 2026 one sat unanswered for 4.5 minutes, twice)
+GROUP_WAIT = 300.0                  # seconds: a group nobody answered by then is left unread
 GROUP_TASK = ("This extract holds pages {first} to {last} of the file: they are the extract's pages 1 to {count}"
               "{context}. Copy every question that STARTS on the extract's pages 1 to {count}{only}, as the "
               "instructions say. Give every page number as a page of this extract (its first page is 1). "
@@ -295,21 +317,24 @@ def _group_raw(found: dict, offset: int) -> dict:
     answers = []
     for item in found.get("answers") if isinstance(found.get("answers"), list) else []:
         if isinstance(item, dict):
-            answers.append({**item, "figures": [_moved(f, offset) for f in item.get("figures") or []
-                                                if isinstance(f, dict)]})
+            answers.append({**item, **{name: [_moved(f, offset) for f in item.get(name) or [] if isinstance(f, dict)]
+                                       for name in ("figures", "or_figures")}})
     return {**found, "questions": questions, "answers": answers}
 
 
 def read_groups(session: Callable[[], ai.Session], models: list[str], source, groups: list[tuple[int, int]], *,
-                language: str, rules: str, numbers: list[str] | None = None) -> dict:
+                language: str, rules: str, numbers: list[str] | dict | None = None) -> dict:
     """PW AI's reading of these page groups of a PDF, joined into one raw reading (the shape
     PAPER_SCHEMA asks for). A group that cannot be read is left out and named in "unread_pages";
-    a spent budget or a refused sign-in stops at once. ``numbers``: only these questions."""
+    a spent budget or a refused sign-in stops at once. ``numbers``: only these questions; as
+    {group: [numbers]}, each group is asked only for its own."""
     import contextvars
-    from concurrent.futures import ThreadPoolExecutor
+    import time
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
     system_text = paper_system(source, language, rules)
-    only = f" (only questions {', '.join(numbers)})" if numbers else ""
+    by_group = numbers if isinstance(numbers, dict) else None
+    numbers = sorted({n for names in by_group.values() for n in names}) if by_group is not None else numbers
     client = session()
 
     def one(group: tuple[int, int]) -> dict:
@@ -317,6 +342,8 @@ def read_groups(session: Callable[[], ai.Session], models: list[str], source, gr
         count = extract.shown_last - group[0] + 1
         context = (f"; its page {count + 1} (the file's page {extract.last}) is there only to finish a question "
                    "that runs on") if extract.last > extract.shown_last else ""
+        names = by_group.get(group) if by_group is not None else numbers
+        only = f" (only questions {', '.join(names)})" if names else ""
         task = GROUP_TASK.format(first=group[0], last=extract.shown_last, count=count, context=context, only=only)
         found = client.json(f"question paper, pages {group[0]}-{extract.shown_last}", models, system_text,
                             extract.ai_parts() + [{"text": task}], PAPER_SCHEMA, max_tokens=PAPER_TOKENS)
@@ -324,20 +351,38 @@ def read_groups(session: Callable[[], ai.Session], models: list[str], source, gr
 
     results: dict = {}
     unread: list[int] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(GROUP_PARALLEL, len(groups))),
-                            thread_name_prefix="paper-pages") as pool:
-        futures = {pool.submit(contextvars.copy_context().run, one, group): group for group in groups}
-        for future, group in futures.items():
-            try:
-                results[group] = future.result()
-            except ai.AIError as exc:
-                if exc.code in STOPS:
-                    for other in futures:
-                        other.cancel()
-                    raise
-                unread += list(range(group[0], group[1] + 1))
-            except Exception:              # noqa: BLE001 - a group that cannot be read is named, never fatal
-                unread += list(range(group[0], group[1] + 1))
+    pool = ThreadPoolExecutor(max_workers=max(1, min(GROUP_PARALLEL, len(groups))) * 2, thread_name_prefix="paper-pages")
+    asked = {pool.submit(contextvars.copy_context().run, one, group): group for group in groups}
+    started, hedged = time.monotonic(), set()
+    try:
+        while asked:
+            done, _ = wait(asked, timeout=2.0, return_when=FIRST_COMPLETED)
+            for future in done:
+                group = asked.pop(future)
+                if group in results:
+                    continue                               # its other asking answered first
+                try:
+                    results[group] = future.result()
+                except ai.AIError as exc:
+                    if exc.code in STOPS:
+                        raise
+                except Exception:          # noqa: BLE001 - a group that cannot be read is named, never fatal
+                    pass
+            waiting = {group for group in asked.values() if group not in results}
+            if not waiting:
+                break
+            waited = time.monotonic() - started
+            if waited > GROUP_WAIT:
+                break
+            if waited > HEDGE_AFTER:
+                for group in sorted(waiting - hedged):
+                    hedged.add(group)
+                    asked[pool.submit(contextvars.copy_context().run, one, group)] = group
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)     # an asking that never answers is not waited for
+    for group in groups:
+        if group not in results:
+            unread += list(range(group[0], group[1] + 1))
     joined: dict = {"questions": [], "answers": [], "sections": []}
     seen_questions, seen_answers, seen_sections = set(), set(), set()
     wanted = {bare_number(n) for n in numbers or []}
@@ -358,13 +403,90 @@ def read_groups(session: Callable[[], ai.Session], models: list[str], source, gr
                 continue
             seen_questions.add(number)
             joined["questions"].append(item)
+        here = set()                       # a group may give a question's OR part as a second item
         for item in found["answers"]:
             number = question_number(item.get("number"))
-            if number and number not in seen_answers and (not wanted or bare_number(number) in wanted):
-                seen_answers.add(number)
+            if number and (number not in seen_answers or number in here) \
+                    and (not wanted or bare_number(number) in wanted):
+                here.add(number)
                 joined["answers"].append(item)
+        seen_answers |= here
     joined["unread_pages"] = sorted(set(unread))
     return joined
+
+
+def _pages_words(groups: list[tuple[int, int]]) -> str:
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in groups)
+
+
+def _page_of(item: dict) -> int:
+    page = item.get("page") if isinstance(item, dict) else 0
+    return int(page) if isinstance(page, (int, float)) and page else 0
+
+
+def _raw_joined(first: dict, again: dict) -> dict:
+    """Two raw readings of different pages of one file as one, its questions in the file's order."""
+    joined = {**again, **{k: v for k, v in first.items() if v}}
+    numbers = {question_number(q.get("number")) for q in first.get("questions") or []}
+    extra = [q for q in again.get("questions") or [] if question_number(q.get("number")) not in numbers]
+    order = {id(q): n for n, q in enumerate([*(first.get("questions") or []), *extra])}
+    joined["questions"] = sorted([*(first.get("questions") or []), *extra],
+                                 key=lambda q: (_page_of(q) or 10 ** 6, order[id(q)]))
+    answered = {question_number(a.get("number")) for a in first.get("answers") or []}
+    joined["answers"] = [*(first.get("answers") or []),
+                         *(a for a in again.get("answers") or [] if question_number(a.get("number")) not in answered)]
+    joined["sections"] = [*(first.get("sections") or []), *(again.get("sections") or [])]
+    joined["has_answers"] = bool(first.get("has_answers") or again.get("has_answers"))
+    joined["unread_pages"] = sorted(set(again.get("unread_pages") or []))
+    return joined
+
+
+def in_order(paper: dict) -> tuple[dict, list[str]]:
+    """(the paper, the numbers moved): a few questions that were read out of their place are put back
+    where their numbers say, each under the section of the questions now around it. A second reading
+    adds its questions at the end or under a section of its own (15 Dec 2026: Q.30 printed last, after
+    Q.38; Q.18 printed after Q.21). A paper whose numbers do not run upward - each section starting at
+    1 again, lettered questions, a file that prints them in another order - is left as it is."""
+    questions = list(paper.get("questions") or [])
+    count = len(questions)
+    bases = []
+    for question in questions:
+        found = re.match(r"\d+", str(question.get("number") or ""))
+        if not found:
+            return paper, []
+        bases.append(int(found.group(0)))
+    # the longest run of questions already in order stays where it is
+    best = [1] * count
+    back = [-1] * count
+    for n in range(count):
+        for m in range(n):
+            if bases[m] <= bases[n] and best[m] + 1 > best[n]:
+                best[n], back[n] = best[m] + 1, m
+    if not count or max(best) == count:
+        return paper, []
+    at = best.index(max(best))
+    kept = set()
+    while at >= 0:
+        kept.add(at)
+        at = back[at]
+    moved = [n for n in range(count) if n not in kept]
+    names = [str(q.get("number")) for q in questions]
+    if len(moved) > (1 if count < 8 else max(2, count // 4)) or any(names.count(names[n]) > 1 for n in moved):
+        return paper, []
+    ordered = [(bases[n], questions[n]) for n in sorted(kept)]
+    for n in sorted(moved, key=lambda n: (bases[n], n)):
+        question = dict(questions[n])
+        spot = next((i for i, (base, _) in enumerate(ordered) if base > bases[n]), len(ordered))
+        before = ordered[spot - 1][1] if spot else None
+        after = ordered[spot][1] if spot < len(ordered) else None
+        pages = [_page_of(q) for q in (before, question, after) if q is not None and _page_of(q)]
+        if _page_of(question) and pages != sorted(pages):
+            return paper, []                       # the file itself prints it there
+        around = [q.get("section") for q in (before, after) if q is not None]
+        if around and question.get("section") not in around:
+            question["section"] = around[0]
+        ordered.insert(spot, (bases[n], question))
+    return {**paper, "questions": [q for _, q in ordered]}, [names[n] for n in sorted(moved, key=lambda n: bases[n])]
 
 
 def save(folder: Path, paper_src, key_src, language: str, rules: str, paper: dict, key: dict | None) -> None:
@@ -462,7 +584,7 @@ def _string(value) -> str:
         return ""
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return str(value).strip()
+    return model.printable(value).strip()
 
 
 def _strings(value) -> list[str]:
@@ -772,6 +894,56 @@ def _key_kind(value, answers: dict) -> str:
     return found or ("solutions" if any(a["points"] for a in answers.values()) else "answer_key")
 
 
+# A line the file prints between two questions, often at the top of a page: a section heading, the
+# paper's code, a page number. It belongs to no answer (the team, 15 Dec 2026, on Q.14 of a copy:
+# "bas ye beech m paper code vagera likha aa gya h" - "SECTION — B (SOLUTION KEY) Code No. 31/1/1").
+_CODE_LINE = re.compile(r"(?:(?:question\s+)?paper\s+code|q\.?\s*p\.?\s*code|code\s*(?:no\.?|number))"
+                        r"\s*[:.]?\s*[\w/.\-]*\d[\w/.\-]*", re.I)
+_SECTION_LINE = re.compile(r"(?:section|खण्ड|खंड)\s*[—–:\-]*\s*(?:[A-Za-z]|[IVXivx]{1,4}|\d{1,2}|[अ-ह])"
+                           r"(?=$|[\s—–:\-])", re.I)
+_SECTION_CAPS = re.compile(r"SECTION\s*[—–:\-]*\s*(?:[A-Z]|[IVX]{1,4}|\d{1,2})(?=$|[\s—–:\-(])")
+_PAGE_LINE = re.compile(r"page\s*\d+(?:\s*(?:of|/)\s*\d+)?", re.I)
+
+
+def _line_words(text) -> str:
+    return " ".join(str(text or "").split()).lstrip("•●▪◦‣∙·* ").strip()
+
+
+def _without_code(words: str) -> tuple[str, int]:
+    bare, codes = _CODE_LINE.subn(" ", re.sub(r"\([^)]*\)", " ", words))      # "(SOLUTION KEY)", "Code No. 31/1/1"
+    return " ".join(bare.split()).strip(" —–-:|·.,"), codes
+
+
+def section_heading(text) -> bool:
+    """A section's heading: "SECTION — B (SOLUTION KEY)", "SECTION II — COMPLETE EXPLANATIONS &",
+    "Section C". A sentence that only starts with the word ("Section A of the Act applies…") is not one."""
+    words = _line_words(text)
+    if not words or len(words) > 140:
+        return False
+    return bool(_SECTION_CAPS.match(words)) or bool(_SECTION_LINE.fullmatch(_without_code(words)[0]))
+
+
+def running_line(text) -> bool:
+    """True for a line printed round the questions: a section heading, "Code No. 31/1/1", "Page 3 of 13",
+    or a header, footer or banner that carries the paper's code ("CBSE Class 10 Mathematics — Q.P. Code
+    30/1/1 • Complete Explanations & Answers"). A sentence is never one."""
+    words = _line_words(text)
+    if not words or len(words) > 140:
+        return False
+    if section_heading(words):
+        return True
+    bare, codes = _without_code(words)
+    if not bare:
+        return bool(codes)
+    if _PAGE_LINE.fullmatch(bare):
+        return True
+    return bool(codes) and not words.endswith((".", "?", "!", "।", ";", ":", ","))
+
+
+def _answer_lines(text: str) -> str:
+    return "\n".join(line for line in str(text or "").split("\n") if not running_line(line)).strip()
+
+
 def normalise_key(raw: dict, paper: dict, *, file: str = "key", source=None) -> dict:
     """PW AI's reading of a key -> a clean KEY (model.py), its answers under the paper's own
     question numbers. ``file`` is where its figure REFs point: "key" for an uploaded key,
@@ -793,17 +965,28 @@ def normalise_key(raw: dict, paper: dict, *, file: str = "key", source=None) -> 
             continue
         number = lookup.get(_canonical(cleaned), cleaned)
         figures = item.get("figures") if isinstance(item.get("figures"), list) else []
-        entry = {"answer": _string(item.get("answer")), "points": _strings(item.get("points")),
-                 "or_answer": _string(item.get("or_answer")), "or_points": _strings(item.get("or_points")),
-                 "figures": [r for r in (_ref(f, file, source) for f in figures) if r]}
-        if number not in answers and any(entry.values()):
+        or_figures = item.get("or_figures") if isinstance(item.get("or_figures"), list) else []
+        entry = {"answer": _answer_lines(_string(item.get("answer"))),
+                 "points": [p for p in map(_answer_lines, _strings(item.get("points"))) if p],
+                 "or_answer": _answer_lines(_string(item.get("or_answer"))),
+                 "or_points": [p for p in map(_answer_lines, _strings(item.get("or_points"))) if p],
+                 "figures": [r for r in (_ref(f, file, source) for f in figures) if r],
+                 "or_figures": [r for r in (_ref(f, file, source) for f in or_figures) if r]}
+        if not any(entry.values()):
+            continue
+        first = answers.get(number)
+        if first is None:
             answers[number] = entry
+        elif not (first["or_answer"] or first["or_points"]) and not (entry["or_answer"] or entry["or_points"]):
+            # The file's OR part given as a second item of the same number: it is that question's choice.
+            first.update(or_answer=entry["answer"], or_points=entry["points"], or_figures=entry["figures"])
     return {"kind": _key_kind(raw.get("kind"), answers), "code": _string(raw.get("code")), "answers": answers,
             "file": file}
 
 
 # --------------------------------------------------------------------------- check
 _NUMBERING = re.compile(r"^([A-Za-z]{0,2})[-\s]?(\d+)\s*\(?([A-Za-z]?)\)?$")
+_PART_NUMBERING = re.compile(r"(?<![\w.(])(\d{1,3})\s*\(")
 
 
 def _counted_marks(question: dict):
@@ -817,17 +1000,23 @@ def _numbering(questions: list[dict]) -> list[dict]:
     last: dict[str, int] = {}
     checked = []
     for question in questions:
-        found = _NUMBERING.match(question["number"].translate(_DEVANAGARI))
-        if not found:
-            continue
-        prefix, value = found.group(1).upper(), int(found.group(2))
+        number = question["number"].translate(_DEVANAGARI)
+        found = _NUMBERING.match(number)
+        if found:
+            prefix, values = found.group(1).upper(), [int(found.group(2))]
+        else:
+            # A file that numbers by part: "1(a) & 1(b)", "1(i)(a)", "6(c) & 7(a)" stand for questions 1, 1, 6 and 7.
+            prefix, values = "", [int(n) for n in _PART_NUMBERING.findall(number)]
+            if not values or not number.strip()[:1].isdigit():
+                continue
+        value = values[0]
         checked.append(question["number"])
         before = last.get(prefix, 0)
         if value < before:
             backwards.append(f"question {question['number']} comes after question {prefix}{before}")
         elif value > before + 1:
             missing.extend(f"{prefix}{n}" for n in range(before + 1, value))
-        last[prefix] = max(before, value)
+        last[prefix] = max(before, *values)
     findings = []
     if missing:
         findings.append({"check": "Question numbers", "result": "attention",
@@ -846,6 +1035,9 @@ def _marks(paper: dict) -> list[dict]:
     questions = paper.get("questions") or []
     unread = [q["number"] for q in questions if not _counted_marks(q)]
     findings = []
+    if questions and len(unread) == len(questions):
+        # A solutions file that prints no marks at all: there is nothing to add up, and nothing was misread.
+        return [{"check": "Marks", "result": "advice", "detail": "The file prints no marks for its questions."}]
     if unread:
         findings.append({"check": "Marks", "result": "attention",
                          "detail": f"No marks were read for {_questions_word(unread)} {_list(unread)}."})
@@ -864,11 +1056,18 @@ def _marks(paper: dict) -> list[dict]:
         detail = (f"The questions add up to {_shown(total)} marks, {_shown(gap)} "
                   f"{'more' if total > most else 'fewer'} than the paper's {_shown(most)}.")
         notes = " ".join(str(s.get("note") or "") for s in paper.get("sections") or []).lower()
-        if re.search(r"\bany\b|किन्हीं|कोई", notes):
+        choice = bool(re.search(r"\bany\b|किन्हीं|कोई", notes))
+        result = "attention"
+        if choice:
             detail += " Some sections let students choose questions, which can explain it."
+        elif total > most and not notes.strip():
+            # A solutions file prints no instructions. A missing question never adds marks; a paper that lets
+            # students choose questions, answered in full, does (every ICSE paper of the team's sheet, 15 Dec 2026).
+            detail += " A paper that lets students choose questions adds up to more when every question is answered."
+            result = "advice"
         else:
             detail += " Check that no question is missing or read with the wrong marks."
-        findings.append({"check": "Marks", "result": "attention", "detail": detail})
+        findings.append({"check": "Marks", "result": result, "detail": detail})
     return findings
 
 

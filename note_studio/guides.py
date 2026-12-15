@@ -45,9 +45,11 @@ GUIDES = {
             "follows the ruled lines and question numbers appear centred without marks. Word equations are editable, "
             "including fractions, limits and powers. Matrices and determinants print as grids, a formula too wide "
             "for the line continues on the next line at its = signs, and vector arrows sit over their letter. "
-            "A solutions file works on its own too: its answers are already checked, so they are printed in its "
-            "own words, only formatted for the copy. Every page of the file is checked so no question is left out, "
-            "and the printed PDF gets the same final check as concise notes. Add the question "
+            "A solutions file works on its own too, in about two minutes: its answers are already checked, so they "
+            "are printed in its own words, only formatted for the copy. PW AI reads it once; from a typed file the "
+            "OR parts, fractions and diagrams are taken from the file itself, so nothing is asked twice and no "
+            "question is left out. Every picture of your file, a map or a photograph too, is placed in its own "
+            "answer. The printed PDF gets the same final check as concise notes. Add the question "
             "paper as well to have the options checked. Other categories can offer it from Settings → Categories.",
             "UPSC notes: paste the class recording link and, if there is one, add the slides. "
             "If Drive's transcript cannot be read, paste its full text under More options to skip audio extraction.",

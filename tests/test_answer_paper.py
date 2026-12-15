@@ -564,10 +564,38 @@ def test_normalise_key_shapes():
                                                                     "9": {"answer": ""}}}, found)
     assert as_dict["kind"] == "answer_key" and as_dict["file"] == "key"
     assert as_dict["answers"] == {
-        "1": {"answer": "(a)", "points": [], "or_answer": "", "or_points": [], "figures": []},
-        "2": {"answer": "(a) Rust", "points": [], "or_answer": "", "or_points": [], "figures": []}}
+        "1": {"answer": "(a)", "points": [], "or_answer": "", "or_points": [], "figures": [], "or_figures": []},
+        "2": {"answer": "(a) Rust", "points": [], "or_answer": "", "or_points": [], "figures": [], "or_figures": []}}
     unknown = paper.normalise_key({"answers": [{"number": "3", "answer": "V = IR", "points": ["V ∝ I"]}]}, found)
     assert unknown["kind"] == "solutions" and unknown["code"] == ""
+    # an OR part PW AI gives as a second item of the same number is that question's choice, not dropped
+    twice = paper.normalise_key({"kind": "solutions", "answers": [
+        {"number": "1", "answer": "Main: Rust", "points": ["Iron reacts with air."]},
+        {"number": "1", "answer": "OR: Copper", "points": ["Copper is displaced."]}]}, found)
+    assert twice["answers"]["1"]["or_answer"] == "OR: Copper"
+    assert twice["answers"]["1"]["or_points"] == ["Copper is displaced."] and len(twice["answers"]) == 1
+
+
+def test_a_section_heading_or_the_paper_code_is_no_line_of_an_answer():
+    # The team, 15 Dec 2026, on Q.14 of a copy: "bas ye beech m paper code vagera likha aa gya h". The file
+    # prints "SECTION — B (SOLUTION KEY)   Code No. 31/1/1" at the top of the page after Q.14.
+    for heading in ("SECTION — B (SOLUTION KEY) Code No. 31/1/1", "SECTION — A (SOLUTION KEY)", "Code No. 31/1/1",
+                    "• Section C", "Paper Code: 30/2/1", "Page 3 of 13", "खण्ड – क",
+                    "SECTION B — SHORT ANSWER TYPE QUESTIONS"):
+        assert paper.running_line(heading), heading
+    for answer in ("(a) Both A and R are true and R is correct explanation of the Assertion.", "Code 404",
+                   "Section A of the Act applies to every company.", "Section modulus is larger for the I-beam.",
+                   "Section B: Short answer questions are worth 3 marks each.", "H = I^2Rt", "2", "(b)", ""):
+        assert not paper.running_line(answer), answer
+    found = paper.normalise(RAW_PAPER, "english")
+    key = paper.normalise_key({"kind": "solutions", "answers": [{
+        "number": "1", "answer": "(a) Both A and R are true.\nSECTION — B (SOLUTION KEY) Code No. 31/1/1",
+        "points": ["Evaluating Assertion (A) — True.", "SECTION — B (SOLUTION KEY) Code No. 31/1/1",
+                   "Section A of the Act applies.\nCode No. 31/1/1"],
+        "or_answer": "Code No. 31/1/1", "or_points": ["SECTION — C (SOLUTION KEY)"]}]}, found)
+    assert key["answers"]["1"] == {"answer": "(a) Both A and R are true.", "or_answer": "", "or_points": [],
+                                   "points": ["Evaluating Assertion (A) — True.", "Section A of the Act applies."],
+                                   "figures": [], "or_figures": []}
 
 
 # ------------------------------------------------------------------ check
@@ -606,6 +634,33 @@ def test_check_marks_total_says_by_how_much():
     assert "1 more than the paper's 6. Some sections let students choose" in _by_check(more, "Marks")[0]["detail"]
     unknown = paper.check(_paper([_q("1", 2)]), None)
     assert _by_check(unknown, "Marks")[0]["result"] == "advice"
+
+
+def test_check_a_file_numbered_by_part_and_printing_no_marks_raises_no_alarm():
+    """15 Dec 2026, the team's sheet: ICSE solution files number by part ("1(a) & 1(b)", "1(i)(a)") and print
+    no marks. Every copy was marked "needs a look" for questions 1 to 4 "not found" and "no marks read"."""
+    numbers = ["1(a) & 1(b)", "1(c), 1(d) & 1(e)", "2(a) & 2(b)", "3(i)(a)", "4 (a)", "5(ii)", "6(c) & 7(a)",
+               "7(b) & 7(c)", "8(a)"]
+    found = paper.check(_paper([_q(n, 0) for n in numbers]), None)
+    assert _by_check(found, "Question numbers") == [{"check": "Question numbers", "result": "ok",
+                                                    "detail": "Questions 1(a) & 1(b) to 8(a) are all there, in order."}]
+    assert _by_check(found, "Marks") == [{"check": "Marks", "result": "advice",
+                                         "detail": "The file prints no marks for its questions."}]
+    gap = paper.check(_paper([_q("1(a) & 1(b)", 0), _q("4(i)(a)", 0)]), None)
+    assert "Questions 2 and 3 were not found" in _by_check(gap, "Question numbers")[0]["detail"]
+    some = paper.check(_paper([_q("1", 2), _q("2", 0)], max_marks=2), None)
+    assert _by_check(some, "Marks")[0] == {"check": "Marks", "result": "attention",
+                                          "detail": "No marks were read for question 2."}
+    # An ICSE solutions file answers all seven questions of "attempt any four": more than the maximum, no fault.
+    more = _by_check(paper.check(_paper([_q("1", 40), _q("2", 10), _q("3", 10)], max_marks=50), None), "Marks")
+    assert more == [{"check": "Marks", "result": "advice",
+                     "detail": "The questions add up to 60 marks, 10 more than the paper's 50. A paper that lets "
+                               "students choose questions adds up to more when every question is answered."}]
+    fewer = _by_check(paper.check(_paper([_q("1", 40)], max_marks=50), None), "Marks")
+    assert fewer[0]["result"] == "attention" and "10 fewer" in fewer[0]["detail"]
+    said = _by_check(paper.check(_paper([_q("1", 40), _q("2", 20)], max_marks=50,
+                                        sections=[{"id": "A", "note": "All questions are compulsory."}]), None), "Marks")
+    assert said[0]["result"] == "attention" and "Check that no question is missing" in said[0]["detail"]
 
 
 def test_check_an_internal_choice_and_a_choose_question_count_once():
@@ -660,3 +715,51 @@ def test_check_the_key_code_and_coverage():
     assert _by_check(findings, "Key code")[0]["result"] == "ok"
     assert _by_check(findings, "Key answers") == [{"check": "Key answers", "result": "ok",
                                                    "detail": "The key answers every question in the paper."}]
+
+
+def _placed(*items) -> dict:
+    return {"questions": [{"number": number, "section": section, "page": page} for number, section, page in items]}
+
+
+def _order(found: dict) -> list[str]:
+    return [f'{q["number"]}{q["section"]}' for q in found["questions"]]
+
+
+def test_a_question_read_out_of_its_place_is_put_back_between_its_neighbours():
+    # 15 Dec 2026, run 62: Q.30 came from a second reading and was printed last, after Q.38, under no section.
+    found = _placed(("28", "C", 0), ("29", "C", 0), ("31", "C", 0), ("32", "D", 0), ("33", "D", 0), ("34", "D", 0),
+                    ("35", "D", 0), ("36", "E", 0), ("30", "", 0))
+    ordered, moved = paper.in_order(found)
+    assert moved == ["30"] and _order(ordered) == ["28C", "29C", "30C", "31C", "32D", "33D", "34D", "35D", "36E"]
+    assert found["questions"][-1] == {"number": "30", "section": "", "page": 0}      # the reading itself is not changed
+    # run 66: Q.18 read under the next section, so printed after Q.21
+    found = _placed(("15", "A", 0), ("16", "A", 0), ("17", "B", 0), ("19", "B", 0), ("20", "B", 0), ("21", "B", 0),
+                    ("18", "C", 0), ("22", "C", 0), ("23", "C", 0))
+    ordered, moved = paper.in_order(found)
+    assert moved == ["18"] and _order(ordered) == ["15A", "16A", "17B", "18B", "19B", "20B", "21B", "22C", "23C"]
+    # run 78: a paper numbered by part; a question that keeps a section of the questions around it keeps it
+    found = _placed(("1 (i)", "A", 1), ("1 (ii)", "A", 1), ("2 (i)", "B", 2), ("2 (ii)", "B", 3), ("4 (i)", "B", 3),
+                    ("5 (i)", "B", 4), ("7 (i)", "C", 5), ("8", "C", 5), ("3 (i)", "", 0), ("6 (i)", "C", 0))
+    ordered, moved = paper.in_order(found)
+    assert moved == ["3 (i)", "6 (i)"]
+    assert _order(ordered) == ["1 (i)A", "1 (ii)A", "2 (i)B", "2 (ii)B", "3 (i)B", "4 (i)B", "5 (i)B", "6 (i)C",
+                               "7 (i)C", "8C"]
+
+
+def test_a_paper_whose_numbers_do_not_run_upward_keeps_the_order_it_was_read_in():
+    in_place = _placed(*[(str(n), "A", 0) for n in range(1, 9)])
+    assert paper.in_order(in_place) == (in_place, [])
+    # each section starts at 1 again
+    restart = _placed(*[(str(n), "A", 0) for n in range(1, 7)], ("1", "B", 0), ("2", "B", 0))
+    assert paper.in_order(restart) == (restart, [])
+    # lettered questions
+    lettered = _placed(("A1", "A", 0), ("A2", "A", 0), ("B1", "B", 0), ("A3", "A", 0))
+    assert paper.in_order(lettered) == (lettered, [])
+    # the file itself prints Q.3 after Q.8: its page says so
+    printed = _placed(("1", "A", 1), ("2", "A", 1), ("4", "A", 2), ("5", "A", 2), ("6", "A", 3), ("7", "A", 3),
+                      ("8", "A", 3), ("3", "A", 4))
+    assert paper.in_order(printed) == (printed, [])
+    # too many out of place to be a slip of the reading
+    mixed = _placed(*[(str(n), "A", 0) for n in (5, 6, 7, 8, 1, 2, 3, 4)])
+    assert paper.in_order(mixed) == (mixed, [])
+    assert paper.in_order({"questions": []}) == ({"questions": []}, [])

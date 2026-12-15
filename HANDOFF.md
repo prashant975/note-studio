@@ -1,5 +1,212 @@
 # Note Studio — Handoff (newest first)
 
+## NoteCraft 2026.12.15.6: no page heading inside an answer, the team's other file layouts, and the whole "Answer copy" sheet run 3 at a time (all 66 rows made) — 15 December 2026
+
+A team member on the Science copy (WhatsApp, Q.14): "baaki sab sahi h bas ye beech m paper code vagera likha aa
+gya h": the line "SECTION — B (SOLUTION KEY) Code No. 31/1/1" was printed inside Q.14's answer. The user: "there
+is one correction and then start runing it from the sheet … if possible then run 3 note at a time and set it
+default". Three at a time was already the default (`job_queue.AT_ONCE_DEFAULT = 3`, nothing stored over it).
+
+**The fault.** `typed.py` took the heading printed at the top of the next page as the last ANSWER line of the
+question before it (Section C's heading sat in Q.24 the same way), and `typed.complete` put that in place of
+the reading's answer.
+
+**What changed (all in `note_studio/answers` and `engines/answers.py`; no engine copy touched).**
+- `paper.py`: `running_line`, `section_heading`, `_answer_lines`: a section heading, a paper-code line or
+  "Page 3 of 13" is no line of an answer; `normalise_key` drops them from PW AI's answers too.
+- `typed.py`, after a free survey of the 66 files the team had put in the sheet (their layouts differ):
+  - `_mark_running`: a line is also a running line when the same words (numbers aside) sit at the same height in
+    the top or bottom tenth of 3 or more pages (footers such as "… Q.P. Code 30/1/1 • Complete Explanations &
+    Answers", multi-row section banners). A section heading ends the question before it.
+  - Labels as the files print them: "Question 1 (a)", "Question 1 (a) & 1 (b)", "Question 6 (c) & Question 7 (a)",
+    "Question 22 OR", "Question 22 (B) OR", "Question 1 (Main & OR)". Parts of one number are one question with
+    "(a)" lines; an OR label fills the OR part.
+  - `rough` / `mixed`: stacked maths, matrices and tables come out of a PDF in pieces. Such a part is not taken
+    from the file; where the reading is short of it by a quarter, the question goes back to PW AI
+    (`done["unread"]` -> `coverage.ensure(also=…)`).
+  - A reading numbered by part ("1 (a)", "10 (a) & 10 (b)") is matched to the file's "Question 1" by base number
+    (`typed._base`, `coverage.base_number`): run 36 had printed five questions twice and re-read 11 pages.
+  - `_own_words`: question or part text the file does not print is blanked (PW AI writes it for a solutions-only
+    file, whatever the prompt says). `_without_running`: the file's running lines are taken out of the reading.
+- `checks.py` / `paper.check`, **after build .3 (in .4 and later)**: the sheet run marked almost every
+  copy "needs a look" for things that are no fault. Now: a file numbered by part ("1(a) & 1(b)", "1(i)(a)",
+  "1(क)") has its question numbers; a file that prints no marks at all is advice, not attention; more marks than
+  the maximum with no instructions printed (a paper with a choice of questions, answered in full) is advice;
+  a part labelled "10 (a)" or "(क)(a)" is found under its letters.
+
+**Builds.** `packaging/build_macos.py --without upsc --zip`, each "Built and import-checked".
+- 2026.12.15.1: the first, narrow fix. Not installed (the survey showed the other layouts).
+- 2026.12.15.2: installed; rows 2-4 run on it.
+- 2026.12.15.3: installed (answered in 4 s; database and categories backed up first, integrity ok; the replaced
+  app deleted). `dist/` holds only `NoteCraft_Mac_NoUPSC_2026.12.15.3.zip` (692,131,998 bytes, SHA-256
+  4029b478...0115c3b63). The sheet's 66 rows were run on it.
+- 2026.12.15.4: installed; rows 37 and 44 made on it (runs 102-104).
+- 2026.12.15.5: built, not installed (one more fault was found in row 44's copy while it built).
+- 2026.12.15.6: **installed** (answered in 6 s, backup first, integrity ok, the replaced app deleted). `dist/` holds
+  only `NoteCraft_Mac_NoUPSC_2026.12.15.6.zip` (692,145,704 bytes, SHA-256 f26ef210...8b04f0a72). Not published to
+  the team folder. Windows has no build of this.
+
+**The sheet run** (Automation → answer copies, Foundation, 3 at a time; the app's own route).
+- Rows 2-4 on .2 (runs 34-36); row 4 again and rows 5-67 on .3 (runs 37-100): 15:44 to 16:28, 44 minutes for 64
+  copies, about 2 minutes a copy on average.
+- First pass: 63 of 66 made. Row 24 "could not be answered" (PW AI failed twice on one part): made by Try again
+  (run 101). Rows 37 and 44: "the Word file could not be made".
+- The user, during the run: "some are not generate so do it for that". Rows 37 and 44 were made on .4 and again
+  on .6 (runs 105, 106) after the two faults below. **All 66 rows have a Word file and a PDF link.** Sheet:
+  Done 6, "Done, needs a look" 60 (on .3 mostly for the false alarms above; a row made again on .6 is marked only
+  for what is real).
+- Cost: INR 610.70 for the 73 runs 34-106 (`runs.cost_inr`), plus INR 3.23 for two readings I made by script to
+  find why Q.18 and Q.19 of row 37 were not read. A hedged second asking is charged late (it is in the totals).
+- The team added a "Task code" column in A; the app finds its columns by header, so nothing shifted.
+
+**Faults found in the copies while the run was watched, all fixed in .6** (all in `note_studio/answers`,
+`engines/answers.py`):
+- **Rows 37, 44 did not finish**: the source PDF prints a glyph with no letter behind it (an empty box); it reads
+  as NUL and python-docx refused it. `model.printable` / `printable_all`, used in `paper._string`,
+  `sources._read_pdf`, `typed._page_rows` and `docx_writer.build`.
+- **Pictures of the file left out** (24 rows): PW AI's reading does not point at them. `pictures.py` (new):
+  `keep(paper, key, sources)` ties every picture of a PDF or Word file that no answer holds to the solution it sits
+  in (label above it, two-column order, "(or)" labels, logos and watermarks left out) with the line it follows
+  (`exact.FIRST`: it opens the answer). `answer._file_pictures` prints every key picture the answer left out.
+- **A question's whole box printed as a figure** (the "Complete Explanations & Answers" layout, 18 of 46 PDFs):
+  `typed._page_rows` took the bordered card as a framed diagram, so the label inside it was not seen and the card
+  went to the question before. Now a frame holding "Question N" / EXPLANATION / ANSWER is a card (`_CARD`), the
+  bordered panel inside it is the diagram (typed symbols too), and a diagram above the explanation opens the
+  answer. `typed._own_figures`: a reading saved before this (Try again reuses it) loses a figure box that holds a
+  card heading, and a diagram the file frames in another question.
+- **Questions out of order** (Q.30 printed last, Q.18 after Q.21): `paper.in_order`, called after the coverage
+  step: a few questions read out of place go back between their neighbours, with their section. Left alone:
+  numbers that restart per section, lettered numbers, a file that prints them in that order (pages).
+- **Row 37: Q.18 and Q.19 never read**, also on Try again: asked for pages 6-9 and "only questions 12, 18, 19, 21"
+  in one go, PW AI gives back Q.12 only (reproduced by script); asked for Q.18 and Q.19 on their own pages it gives
+  both. `coverage._repair` now asks each page on its own, only for the questions that start on it
+  (`ONE_BY_ONE = 10` pages; more: the 4-page groups as before); `paper.read_groups(numbers={group: [..]})`.
+  `engines/answers.py` runs `typed.complete` once more after a repair, so a question read again gets the file's
+  diagram (Q.18's semicircle).
+- `whats_new.TOURS[0]` ("Answer copies: every picture kept, no page headings", 3 steps) and the "/new" guide.
+
+**Tests and gates.** 858 passed, 21 skipped (new: `tests/test_answer_pictures.py`, card / saved-figure tests in
+`test_answer_typed.py`, `in_order` tests in `test_answer_paper.py`, page-by-page re-read in
+`test_answer_quality.py`). `data_guard` compare `_build/before_install_20261215_1.json` →
+`after_install_20261215_6.json`: nothing lost, no original touched (new: runs 34-106 and the backups). `drift
+--project .`: the known STOP (the originals are not on this Mac, every engine file counts as added; changed: 0;
+no git change under `engines/`).
+
+**Open, waiting for the user's word.**
+- **38 rows were made on .3 and still carry a fault .6 fixes**; each needs Try again on its run page (the saved
+  reading is reused; about INR 5-10 and 2 minutes each, 3 at a time):
+  pictures left out - rows 3, 7, 12, 15, 23, 24, 25, 27, 48-51, 54-59, 61, 63-67;
+  a question's box as a figure and/or questions out of order - rows 28-31, 33, 35, 36, 38-42, 45, 47.
+  Row 63 also lacks its Q.3 (the run page says so).
+- Maths set in stacked fractions still prints broken in places in Class 12 Maths copies (rows 35, 37, 41, 44, 46,
+  47: the final check names the pages). The typed reader's lines for such parts, and PW AI's LaTeX with a stray
+  brace or an unescaped "\text", are the causes; not fixed.
+- Two copies print a missing-glyph box near a hyphen (rows 50, 60); the cause was not found.
+- Board names in the sheet as typed: "ICS" in rows 21, 22, 26 (a Drive folder "ICS" was made), and "ICSE" for
+  Class 12 papers that are ISC.
+- Not committed, not pushed. The .6 zip is not in the team folder.
+
+## NoteCraft 2026.12.14.3: a solved file becomes an answer copy in about two minutes (read once, formatted by the app, completed from the typed file) — 14 December 2026
+
+The user uploaded the same 13-page solved PDF again (run 32, on 2026.12.14.2) and watched it for over twenty
+minutes: "why it taking so much time in formating content is already there you have to just formati it in cpy
+style", "my short note making process is more fast than this", "i need full qualified copy just in few minute",
+"what ever content is availbe just made it". Run 32 was stopped at the user's word ("stop the running procees"):
+an answer copy has no stop button, so NoteCraft was asked to quit.
+
+**Why run 32 was slow (its own log).**
+- 21:06-21:07 the whole file was read once, all 30 solutions (1 min 40 s, INR 5.85). Everything was in hand.
+- Then the 2026.12.14.2 steps: a PW AI check of that reading flagged 12 of 13 pages; those pages were read again
+  (11 min; one group sat unanswered for 4.5 min, twice); PW AI wrote the 30 answers again in 4 parts (one part
+  INR 24.20), then was asked again for 22 answers it had reworded.
+- Concise notes ask PW AI once and draw the PDF themselves. The answer copy now has that shape.
+
+**What changed (all in `note_studio/answers` and `engines/answers.py`; no engine copy touched).**
+- `exact.formatted` + `answer.write`: a question the file solves is set in the copy style by the app, from the
+  file's own lines, with no PW AI call. The dot, number or label a line is printed with decides its block
+  (subhead, bullet with bold label, step, equation). "Main:" / "OR:" are printed once. PW AI writes only an
+  answer the file does not have.
+- New `answers/typed.py`: a typed PDF read from the file itself (0.08 s for 13 pages): lines with subscripts and
+  superscripts (span size and baseline), printed fractions (a short rule with words above and below becomes
+  `\frac`), dotted lines (vector bullets), each question's main part, OR part and ANSWER box, and framed
+  diagrams (a bordered box with line work, or a placed picture) cut closely and placed after the line the file
+  prints above them. `typed.complete` puts back whatever the reading left out: a missed question, a missing
+  answer, an OR part, a part with over 12% of its words missing, the diagrams, and the board / class / code / year
+  the file's name or first page gives. A question paper without EXPLANATION / ANSWER headings is left alone.
+- `coverage.free_check`: the reading is compared with the file's own text first (no AI). Words PW AI thinks were
+  changed are reported, never read again; only a missing part or question is.
+- `paper.py`: the prompt says a solutions-only file has no question text (PW AI had been writing questions from
+  the solutions) and names the OR part and its diagrams (`or_figures`); an OR part given as a second item of
+  the same number is kept. `read_groups` asks a slow group a second time beside the first (`HEDGE_AFTER`) and
+  never waits for a hung asking.
+- `engines/answers.py`: `typed.complete` runs right after the reading; PW AI draws no diagram for an answer
+  formatted from the file; a "Taken from the file itself" line in the report.
+
+**Two things tried and dropped, with the measurements.**
+- Every field of an answer required in the schema: over 4 minutes for 2 pages. Only number and answer are
+  required.
+- Reading the page groups at the same time first (the user: "do multiple ai call at a time"): 208 s and
+  INR 13.41 against 97 s and INR 5.57, and questions 24-28 were lost. Every PW AI call waits 30-60 s whatever
+  its size. One reading of the whole file stays first; the groups are the fallback.
+
+**PW AI's reading differs from one asking to the next** (the same file and prompt): complete at 57 s
+(INR 4.20), then thin at 21 s (INR 1.30) with Q.1 empty and no board or code. That is why the typed file decides.
+
+**Real runs on the user's file (scratchpad, the project's code, the app's settings).**
+- Fresh reading: Word and PDF at 66 s, done at 97 s with the final check; INR 5.57, 2 PW AI calls.
+- From the thin reading: 30 questions formatted, 6 diagrams from the file, name
+  `CBSE_Class10_Science_31-1-1_2020_Answer_Copy`; Word at 0.8 s, PDF at 11 s, final check done at 29 s.
+- The final check caught a real fault on the way (diagram boxes in the wrong order: thin strips), and with the
+  close cut it reports two faults that are in the file's own drawings (a clipped "Benzene (C6H" label, a wire
+  over "Battery + Key").
+- The copies given to the user: `~/Downloads/CBSE_Class10_Science_31-1-1_2020_Answer_Copy_first.*` (before the
+  OR parts and diagrams) and `..._Answer_Copy_full.*` (complete).
+- Paid while testing: about INR 70 (readings, final checks, and two trial runs that went the slow way).
+
+**Tests.** 839 passed, 21 skipped (829 before), run after the last edit. New: `tests/test_answer_typed.py` (6);
+changed: `test_answer_quality.py`, `test_answer_paper.py`, and `test_answer_copy.py` (the What's new order: the
+new tour is first). pyflakes clean on the changed files.
+
+**Mac 2026.12.14.3 built and installed (the user: "so fix it").**
+- `packaging/build_macos.py --without upsc --zip`: "Built and import-checked"; zip
+  `dist/NoteCraft_Mac_NoUPSC_2026.12.14.3.zip` (692,127,066 bytes, SHA-256 537d9416...f67f9e17). Not published.
+- Database and categories backed up first (`~/NoteStudio_backups/note_studio-before-install-20261214-221647.db`,
+  integrity ok). The app was swapped, answered in 3 s as 2026.12.14.3 (noupsc), signed in; the replaced
+  2026.12.14.2 app was deleted.
+- **The installed app is 4 lines behind the working tree**: `typed.py` got `done["figures"].append(number)` for
+  a whole answer taken from the file after the build. It changes only the count in the report line.
+
+**The proof in the installed app: run 33** ("Try again" on run 32, the user's 13-page file).
+- 22:17:14 start; one reading done at 22:18:05 (51 s, INR 4.57); "Taken from the file itself (no AI needed):
+  9 OR parts, the diagrams of 6 questions"; 30 questions formatted and 6 diagrams cut in under a second; Word
+  and PDF by 22:18:13 (59 s from the start).
+- The final check then took 1 min 54 s: PW AI did not answer the first asking for about 90 s and was asked
+  again (INR 1.97).
+- Complete at 173 s, INR 6.54, 2 PW AI calls. Quality report: passed; all 17 pages inspected, nothing wrong;
+  98% of the file's words in the reading; 30 answers compared word for word.
+- Q.29's diagram (the mirror of the OR part) is printed above "OR" because the file draws it there.
+
+**Gates.**
+- `after_install_20261214_2` -> `before_install_20261214_3`: nothing lost, no original touched; new are run 32's
+  files.
+- `before_install_20261214_3` -> `after_install_20261214_3`: **the guard prints STOP** for two files gone,
+  `note_studio.db-shm` and `note_studio.db-wal`. They are SQLite's working files, folded into the database when
+  the app closed for the install. The database's integrity check is ok and it holds all 33 runs; nothing else is
+  gone and no original changed.
+- Drift `--project .`: the known STOP, changed 0 in all four engines.
+
+**Release items.** `whats_new` tour "2026-12-14-answer-copy-fast"; the /new guide.
+
+**Still open.**
+- Not committed or pushed.
+- The final check runs after the files are made but before the run says Done, so a slow PW AI answer adds up
+  to 2 minutes of waiting. The Word file and PDF could be handed over first.
+- A scan (no text layer) still depends on PW AI's reading alone; `typed.py` gives nothing for it.
+- A solution with an explanation but no final answer line still goes to PW AI for its Ans line (slow, costly).
+- `tidy` joins equation coefficients to formulas ("2 NaCl" -> "2NaCl"); the user has not been asked whether
+  that counts as changing the file.
+- The 2026.12.14.2 and .3 zips are not in the team folder; Windows needs its own build.
+
 ## NoteCraft 2026.12.14.2: answer copies use the concise-notes checks and keep verified solutions word for word; NoteCraft data sheet; answer copies from a sheet — 14 December 2026
 
 The user showed the Windows Runs page ("there are many issue while generating copy") and uploaded run 31 here

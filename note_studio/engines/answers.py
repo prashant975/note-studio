@@ -162,7 +162,12 @@ def _figures(step, paid: _Paid, settings: Settings, copy: dict, sources: dict, f
     found: dict = {}
     if wanted:
         try:
-            found = dict(step.resolve(paid.get, settings.models, copy, sources, draw=settings.diagrams == "draw",
+            # A diagram of an answer formatted from the file is the file's own or a box: PW AI draws
+            # only for answers it wrote itself.
+            formatted = {str(n) for n in (copy.get("exact") or {}).get("formatted") or []}
+            from_file = bool(formatted) and all(str(f.get("question") or "") in formatted for f in wanted.values())
+            found = dict(step.resolve(paid.get, settings.models, copy, sources,
+                                      draw=settings.diagrams == "draw" and not from_file,
                                       folder=folder, say=say) or {})
         except Exception as failure:                                 # noqa: BLE001 - a diagram never fails the copy
             problem = str(failure).strip() or "The diagrams could not be made."
@@ -382,11 +387,64 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
                                            key_source, language=settings.language, rules=settings.rules,
                                            folder=folder, say=say)
         done.append("the paper read")
+        taken: list[dict] = []
+        short_of: dict = {}                # {question: page} the file shows the reading is short of: read again
+        if key_source is None and getattr(paper_source, "kind", "") == "pdf":
+            # A typed file holds its own words and diagrams: what the reading left out is put back
+            # from the file itself, with no AI and no second reading (answers/typed.py).
+            from ..answers import typed as typed_step
+
+            found, key_found, restored = typed_step.complete(found, key_found, paper_source)
+            short_of = dict(restored.get("unread") or {})
+            words = [w for w in (f"{_counted(len(restored['questions']), 'question')} the reading missed"
+                                 if restored["questions"] else "",
+                                 f"the answers of {_counted(len(restored['answers']), 'question')}"
+                                 if restored["answers"] else "",
+                                 _counted(len(restored["or_parts"]), "OR part") if restored["or_parts"] else "",
+                                 f"lines of {_counted(len(restored['lines']), 'question')}" if restored["lines"] else "",
+                                 f"the diagrams of {_counted(len(restored['figures']), 'question')}"
+                                 if restored["figures"] else "") if w]
+            if words:
+                say("Taken from the file itself (no AI needed): " + ", ".join(words), 14)
+                taken = [{"check": "Taken from the file itself", "result": "ok",
+                          "detail": "The reading left these out, so they were taken from the file's own text and "
+                                    "drawings, word for word: " + ", ".join(words) + "."}]
         coverage_step, final_step = _quality_steps()
+        before = (found, key_found)
         found, key_found, covered = coverage_step.ensure(
             paid.get, stages.get("paper") or stages.get("notes") or [], paper_source, key_source,
-            found, key_found, language=settings.language, rules=settings.rules, folder=folder, say=say)
-        findings = list(covered or []) + list(paper_step.check(found, key_found) or [])
+            found, key_found, language=settings.language, rules=settings.rules, folder=folder, say=say,
+            also=short_of)
+        if key_source is None and getattr(paper_source, "kind", "") == "pdf" and (found, key_found) != before:
+            # What was read again gets the file's own diagrams and lines too (row 37, 15 Dec 2026: Q.18 came
+            # back from its page without the figure the file frames in it). No AI.
+            earlier = {n for n, a in ((key_found or {}).get("answers") or {}).items()
+                       if isinstance(a, dict) and (a.get("figures") or a.get("or_figures"))}
+            found, key_found, again = typed_step.complete(found, key_found, paper_source)
+            new = [n for n in again["figures"] if n not in earlier]
+            if new:
+                taken.append({"check": "Taken from the file itself", "result": "ok",
+                              "detail": "The diagrams of the questions read again were taken from the file's own "
+                                        "drawings: Q." + ", Q.".join(new) + "."})
+        # Every picture of a solved file is in its copy: one the reading does not point at is tied to the
+        # solution it sits in, from the file itself (answers/pictures.py; no AI).
+        from ..answers import pictures as pictures_step
+
+        key_found, pictured = pictures_step.keep(found, key_found, sources)
+        if pictured:
+            say("Taken from the file itself (no AI needed): the pictures of "
+                + _counted(len(pictured), "question"), 16)
+            taken.append({"check": "Pictures of the file", "result": "ok",
+                          "detail": "The reading did not point at these pictures of the file, so they were put in "
+                                    "the solutions they sit in: Q." + ", Q.".join(pictured) + "."})
+        from ..answers.paper import in_order
+
+        found, moved = in_order(found)
+        if moved:
+            taken.append({"check": "Order of the questions", "result": "ok",
+                          "detail": "Read out of their place, so put back between the questions around them: Q."
+                                    + ", Q.".join(moved) + "."})
+        findings = taken + list(covered or []) + list(paper_step.check(found, key_found) or [])
 
         result.failure, result.message = "answers", FAILURE_WORDS["answers"]
         say(f"Writing the answers to {_counted(len(found.get('questions') or []), 'question')}, section by section"

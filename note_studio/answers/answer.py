@@ -850,6 +850,51 @@ def _figure_refs(blocks: list[dict], question: dict, key_answer: dict | None, so
     return refs
 
 
+def _same_picture(one: dict | None, other: dict | None) -> bool:
+    """Whether two REFs show the same picture: the same Word picture, or boxes of one page that share
+    a third of the smaller one."""
+    if not one or not other or one.get("file") != other.get("file"):
+        return False
+    if "image" in one or "image" in other:
+        return one.get("image") == other.get("image")
+    if one.get("page") != other.get("page"):
+        return False
+    a, b = one["box"], other["box"]
+    shared = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return smaller > 0 and shared / smaller >= 1 / 3
+
+
+def _file_pictures(blocks: list[dict], key_answer: dict | None, sources: dict) -> list[dict]:
+    """The blocks with every picture of the file's own solution: one the answer left out is put where the
+    file draws it (15 Dec 2026: a map, a photograph and a solutions file's figures were in the uploads and
+    not in the copies). A drawing the answer asks for without pointing at the file is the file's picture."""
+    if not key_answer:
+        return blocks
+    split = next((i for i, block in enumerate(blocks) if block.get("type") == "or"), len(blocks))
+    parts = []
+    for part, name, follows in ((blocks[:split], "figures", "figure_after"),
+                                (blocks[split:], "or_figures", "or_figure_after")):
+        wanted = [(ref, line) for value, line in zip(key_answer.get(name) or [],
+                                                     list(key_answer.get(follows) or []) + [""] * 99)
+                  if (ref := clean_ref(value, sources))]
+        used = [clean_ref((block.get("figure") or {}).get("ref"), sources) for block in part
+                if block.get("type") == "figure"]
+        missing = [(ref, line) for ref, line in wanted if not any(_same_picture(ref, had) for had in used)]
+        part = [dict(block) for block in part]
+        for block in part:
+            if not missing:
+                break
+            if block.get("type") == "figure" and clean_ref((block.get("figure") or {}).get("ref"), sources) is None:
+                ref, _line = missing.pop(0)
+                block["figure"] = {**block["figure"], "ref": ref, "new_drawing": False}
+        if missing:
+            head = part[:1] if part and part[0].get("type") == "or" else []
+            part = head + exact._placed(part[len(head):], [ref for ref, _ in missing], [line for _, line in missing])
+        parts.append(part)
+    return parts[0] + parts[1]
+
+
 def assemble(paper: dict, entries: dict, key: dict | None, sources: dict, doubts: list[dict]) -> dict:
     """The COPY from the answers ({number key: entry}), in paper order."""
     language = language_of(paper)
@@ -863,6 +908,7 @@ def assemble(paper: dict, entries: dict, key: dict | None, sources: dict, doubts
             answer = key_answer(key, question["number"]) if key else None
             if answer:
                 doubts += _follow_key(entry, question, answer, language)
+            entry["blocks"] = _file_pictures(entry["blocks"], answer, sources)
             refs = _figure_refs(entry["blocks"], question, answer, sources)
             blocks = []
             for i, block in enumerate(entry["blocks"]):
@@ -927,9 +973,25 @@ def write(get_session, models: list[str], paper: dict, key: dict | None, sources
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     system_text = system(paper, rules=rules, key_kind=str((key or {}).get("kind") or ""), diagrams=diagrams)
-    groups = batches(paper)
-    if not groups:
+    # A question the file solves is only formatted: its answer is made from the file's own words, here,
+    # with no PW AI call (exact.formatted). PW AI writes only what the file does not solve.
+    language = language_of(paper)
+    direct: dict = {}
+    for question in paper.get("questions") or []:
+        found = exact.applies(key, question["number"])
+        if found:
+            refs, or_refs = ([ref for value in found.get(name) or [] if (ref := clean_ref(value, sources))]
+                             for name in ("figures", "or_figures"))
+            entry = exact.formatted(question, found, language, refs, or_refs)
+            if entry["ans"]:
+                direct[number_key(question["number"])] = entry
+    groups = batches({**paper, "questions": [q for q in paper.get("questions") or []
+                                             if number_key(q["number"]) not in direct]})
+    if not groups and not direct:
         raise model.AnswerError("No questions were found in the question paper, so there is nothing to answer.")
+    if direct:
+        say(f"Formatting the file's own solutions for {len(direct)} question{'s' if len(direct) != 1 else ''} "
+            "in the copy style (no AI needed: every word stays the file's)")
     saved, todo = {}, []
     for n, group in enumerate(groups, start=1):
         batch = _Batch(n, group, _identity(group, paper, key, system_text, rules), folder / f"answers-{n:02d}.json")
@@ -949,12 +1011,14 @@ def write(get_session, models: list[str], paper: dict, key: dict | None, sources
 
     if todo:
         saved.update(_ask_all(request(), todo, say))
-    entries, doubts = {}, []
+    entries, doubts = dict(direct), []
     for n in sorted(saved):
         for entry in saved[n]["questions"]:
             entries[number_key(entry["number"])] = entry
         doubts += [d for d in saved[n].get("doubts") or [] if isinstance(d, dict)]
-    entries, kept = _verified(request, paper, key, entries, folder, system_text, say)
+    entries, kept = _verified(request, paper, key, entries, folder, system_text, say, made=set(direct))
+    order = {number_key(q["number"]): str(q["number"]) for q in paper.get("questions") or []}
+    kept["formatted"] = [order[n] for n in order if n in direct]
     copy = checked(assemble(paper, entries, key, sources, doubts))
     copy["exact"] = kept
     return copy
@@ -967,7 +1031,7 @@ EXACT_NOTE = ("These questions were answered before, but the answer changed the 
 
 
 def _verified(request, paper: dict, key: dict | None, entries: dict, folder: Path, system_text: str,
-              say) -> tuple[dict, dict]:
+              say, made: set | None = None) -> tuple[dict, dict]:
     """(entries, what was done) - every answer the file solves keeps the file's words exactly: a changed
     one is asked once more, then printed from the file itself (exact.py)."""
     language = language_of(paper)
@@ -979,6 +1043,8 @@ def _verified(request, paper: dict, key: dict | None, entries: dict, folder: Pat
         if not found or entry is None:
             continue
         kept["checked"].append(str(question["number"]))
+        if number_key(question["number"]) in (made or ()):
+            continue                       # formatted from the file itself: its words by construction
         missing, added = exact.differences(entry, found)
         if missing or added:
             changed.append((question, found, exact.problem_words(missing, added)))

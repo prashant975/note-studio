@@ -139,6 +139,29 @@ NAVY_HEX, BLACK_HEX = "1F3A93", "000000"
 MINUS = "−"
 
 
+_UNPRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff\ud800-\udfff]")
+
+
+def printable(text) -> str:
+    """The text without the characters that no page prints and no Word file can hold. A PDF glyph with
+    no letter behind it reads as NUL (run 70, 15 Dec 2026: an ISC Maths file printed a box there, and the
+    Word file could not be made)."""
+    return _UNPRINTABLE.sub("", str(text if text is not None else ""))
+
+
+def printable_all(value):
+    """``value`` with every string inside it made printable."""
+    if isinstance(value, str):
+        return printable(value)
+    if isinstance(value, dict):
+        return {key: printable_all(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [printable_all(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(printable_all(item) for item in value)
+    return value
+
+
 class AnswerError(RuntimeError):
     """A step that could not be done, in plain words for the run page. ``code``: failed |
     source (an upload that cannot be used) | sign_in | budget (from typeset.ai)."""

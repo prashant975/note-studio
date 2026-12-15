@@ -520,6 +520,21 @@ def test_a_choose_question_must_answer_every_part(written):
     assert "every part must be answered" in found["detail"] and "(e)" in found["detail"]
 
 
+def test_a_part_labelled_with_its_questions_number_is_found_under_its_letter(written):
+    """Run 37 (15 Dec 2026): "Q.10 (a) & 10 (b): no answer found for part (10a), (10b)", though the copy
+    printed "Solution to 10 (a)" and "Solution to 10 (b)"."""
+    paper = _paper()
+    paper["questions"][3].update(parts=[{"label": "4 (a)", "text": "", "marks": 1},
+                                        {"label": "4(b)", "text": "", "marks": 1}])
+    assert _results(checks.local(paper, None, written))["Every part answered"]["result"] == "ok"
+    paper["questions"][3]["parts"].append({"label": "4 (f)", "text": "", "marks": 1})
+    found = _results(checks.local(paper, None, written))["Every part answered"]
+    assert found["result"] == "attention" and "part (f)" in found["detail"]
+    # Run 46 (a Hindi paper): a part of a part, "(क)(a)", is answered under "(क)" and "(a)" printed apart.
+    assert checks._label_answered("(क)(a)", {"क", "a", "b"}) and checks._label_answered("(a)", {"a"})
+    assert not checks._label_answered("(ख)(a)", {"क", "a", "b"}) and not checks._label_answered("(c)", {"a"})
+
+
 # --------------------------------------------------------------------------- chem.balance
 @pytest.mark.parametrize("equation", [
     "2H_2 + O_2 → 2H_2O",

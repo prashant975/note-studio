@@ -162,7 +162,7 @@ def _read_pdf(name: str, data: bytes) -> tuple[int, str, list]:
         pieces = []
         for number, page in enumerate(document, start=1):
             try:
-                words = page.get_text("text").strip()
+                words = model.printable(page.get_text("text")).strip()
             except Exception:              # noqa: BLE001 - a page whose text cannot be read is read by PW AI
                 words = ""
             pieces.append(f"=== Page {number} ===\n{words}".rstrip())

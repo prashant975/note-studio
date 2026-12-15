@@ -120,6 +120,11 @@ def test_a_reading_that_lost_questions_is_repaired_from_their_own_pages(tmp_path
     kinds = [c["kind"] for c in session.calls]
     assert kinds[0] == "coverage check" and all(k.startswith("question paper, pages ") for k in kinds[1:])
     assert all("only questions" in c["text"] for c in session.calls[1:])
+    # Each page is asked for on its own, and only for the questions that start on it (row 37, 15 Dec 2026:
+    # asked for pages 6-9 and four numbers in one go, PW AI gave back the first and left Q.18 and Q.19 out).
+    asked = {c["kind"]: re.search(r"\(only questions ([\d, ]+)\)", c["text"]).group(1) for c in session.calls[1:]}
+    assert asked == {"question paper, pages 1-1": "2", "question paper, pages 2-2": "3, 4",
+                     "question paper, pages 3-3": "5, 6"}
     saved = json.loads((tmp_path / "paper.json").read_text("utf-8"))         # Try again reuses the repaired reading
     assert len(saved["paper"]["questions"]) == 6
 
@@ -142,10 +147,11 @@ def test_questions_still_missing_need_attention_and_try_again_reads_them_again(t
     found, key, checks = coverage.ensure(lambda: later, ["m"], source, None, found, key, language="auto", rules="",
                                          folder=tmp_path, say=lambda *a: None)
     assert [q["number"] for q in found["questions"]] == ["1", "2", "3", "4", "5", "6"] and checks[0]["result"] == "ok"
-    assert [c["kind"] for c in later.calls] == ["question paper, pages 2-3"]   # only what is missing is paid for
+    # only what is missing is paid for, each page on its own
+    assert sorted(c["kind"] for c in later.calls) == ["question paper, pages 2-2", "question paper, pages 3-3"]
 
 
-def test_words_the_reading_changed_are_read_again_and_a_check_that_saw_too_little_is_said(tmp_path):
+def test_a_part_the_reading_lost_is_read_again_and_changed_words_are_only_reported(tmp_path):
     source = sources.load("paper", "solved.pdf", solved_paper(4))
     found = paper.normalise({"language": "english", "questions": [_question(str(n), page=(n + 1) // 2)
                                                                     for n in range(1, 5)]}, "auto", source=source)
@@ -153,13 +159,38 @@ def test_words_the_reading_changed_are_read_again_and_a_check_that_saw_too_littl
     def reply(kind, text):
         if kind == "coverage check":
             return {"reviewed_pages": [1, 2], "unreadable_pages": [], "issues": [
-                {"page": 2, "kind": "source_mismatch", "number": "3", "detail": "\"Point\" was changed."}]}
+                {"page": 2, "kind": "missing_part", "number": "3", "detail": "Its OR part is not in the reading."}]}
         return group_reader()(kind, text)
     session = Session(reply)
     found, _key, checks = coverage.ensure(lambda: session, ["m"], source, None, found, None, language="auto",
                                           rules="", folder=tmp_path, say=lambda *a: None)
     assert [c["kind"] for c in session.calls] == ["coverage check", "question paper, pages 2-2"]
     assert checks[1]["result"] == "ok"                                    # repaired: nothing left to look at
+
+    # 15 Dec 2026: a part the file itself shows the reading is short of, which the file's lines cannot
+    # give (a matrix, stacked maths), is read again from its page the same way (typed.complete's "unread").
+    def clean(kind, text):
+        if kind == "coverage check":
+            return {"reviewed_pages": [1, 2], "unreadable_pages": [], "issues": []}
+        return group_reader()(kind, text)
+    session = Session(clean)
+    again = paper.normalise({"language": "english", "questions": [_question(str(n), page=(n + 1) // 2)
+                                                                    for n in range(1, 5)]}, "auto", source=source)
+    coverage.ensure(lambda: session, ["m"], source, None, again, None, language="auto", rules="",
+                    folder=tmp_path / "short", say=lambda *a: None, also={"2": 1, "9": 2})
+    assert [c["kind"] for c in session.calls] == ["coverage check", "question paper, pages 1-1"]   # Q.9 is not read
+    assert "only questions 2" in session.calls[1]["text"]
+
+    # Words the check thinks were changed are said, never read again: on 14 Dec 2026 that second
+    # reading of 12 pages out of 13 took eleven minutes and changed nothing.
+    def changed(kind, text):
+        return {"reviewed_pages": [1, 2], "unreadable_pages": [], "issues": [
+            {"page": 2, "kind": "source_mismatch", "number": "3", "detail": "\"Point\" was changed."}]}
+    session = Session(changed)
+    _found, _key, checks = coverage.ensure(lambda: session, ["m"], source, None, found, None, language="auto",
+                                           rules="", folder=tmp_path / "said", say=lambda *a: None)
+    assert [c["kind"] for c in session.calls] == ["coverage check"]
+    assert checks[1]["result"] == "attention" and "Point" in checks[1]["detail"]
 
     def partial(kind, text):
         return {"reviewed_pages": [1], "unreadable_pages": [], "issues": []}
@@ -189,6 +220,45 @@ def test_a_paper_too_long_to_read_at_once_is_read_a_few_pages_at_a_time(tmp_path
         "its page 5 (the file's page 5) is there only to finish a question" in session.calls[2]["text"]
     assert len(key["answers"]) == 12 and key["file"] == "paper"
     assert paper.groups_of([9, 1, 2, 3, 4, 5, 7]) == [(1, 4), (5, 5), (7, 7), (9, 9)]
+
+
+def test_a_page_group_nobody_answers_is_asked_once_more(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai, "RETRY_PAUSE", 0.0)
+    source = sources.load("paper", "solved.pdf", solved_paper(12))
+    reader = group_reader()
+    asked = []
+
+    def reply(kind, text):
+        asked.append(kind)
+        if kind == "question paper" or (kind.endswith("5-6") and asked.count(kind) == 1):
+            raise ai.AIError("PW AI did not answer")
+        return reader(kind, text)
+    session = Session(reply)
+    found, _key = paper.read(lambda: session, ["m"], source, None, language="auto", rules="", folder=tmp_path,
+                             say=lambda *a: None)
+    assert asked.count("question paper, pages 5-6") == 2
+    assert [q["number"] for q in found["questions"]] == [str(n) for n in range(1, 13)]
+    assert [q["page"] for q in found["questions"]] == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]
+
+
+def test_a_slow_page_group_is_asked_a_second_time_beside_the_first(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(paper, "HEDGE_AFTER", 0.2)
+    source = sources.load("paper", "solved.pdf", solved_paper(12))
+    reader = group_reader()
+    asked = []
+
+    def reply(kind, text):
+        asked.append(kind)
+        if kind.endswith("5-6") and asked.count(kind) == 1:
+            time.sleep(4.0)                                                # the first asking hangs
+        return reader(kind, text)
+    start = time.monotonic()
+    raw = paper.read_groups(lambda: Session(reply), ["m"], source, [(1, 4), (5, 6)], language="auto", rules="")
+    assert time.monotonic() - start < 3.5                                 # the hung asking is not waited for
+    assert asked.count("question paper, pages 5-6") == 2 and raw["unread_pages"] == []
+    assert len(raw["questions"]) == 12
 
 
 # --------------------------------------------------------------------------- exact
@@ -233,20 +303,45 @@ def _write(tmp_path, replies):
     return copy, session
 
 
-def test_a_verified_answer_that_changed_words_is_asked_again_then_printed_from_the_file(tmp_path):
+def test_a_solved_answer_is_formatted_from_the_file_with_no_pw_ai_call(tmp_path):
+    copy, session = _write(tmp_path, [])
+    assert not session.calls                               # the file has it: nothing is asked or waited for
+    assert copy["exact"] == {"checked": ["1"], "asked_again": [], "from_file": [], "formatted": ["1"]}
+    [question] = model.copy_questions(copy)
+    assert question["ans"] == ["Benzene (C_6H_6)"]
+    assert question["blocks"][0] == {"type": "bullet", "label": "Cyclic Unsaturated Hydrocarbon:",
+                                     "text": FIRST.split(": ", 1)[1]}
+    assert exact.differences(question, KEY["answers"]["1"]) == ([], [])
+
+
+def test_the_file_s_lines_are_set_by_the_dot_number_or_label_they_are_printed_with():
+    found = {"answer": "• Main Question: (d) Both\n", "or_answer": "OR Question: (b) Displacement",
+             "points": ["• Main Question — Lime:\n• Two reactants combine.\n1. Sodium Hydroxide (NaOH): Used in soaps.\n"
+                        "Na_2CO_3 + 10H_2O → Na_2CO_3·10H_2O"],
+             "or_points": ["Given u = −25 cm:", "• (i) Distance (v): [[MATH_INLINE: \\frac{1}{v}]] = 2"],
+             "figures": [], "or_figures": [{"file": "paper", "page": 1, "box": [100, 100, 500, 300]}],
+             "or_figure_after": ["Given u = −25 cm:"]}
+    made = exact.formatted({"number": "5"}, found, "english", [], found["or_figures"])
+    assert made["ans"] == ["Main: (d) Both", "OR: (b) Displacement"]      # the copy's own labels, printed once
+    kinds = [(b["type"], b.get("label") or b.get("marker") or "") for b in made["blocks"]]
+    assert kinds == [("subhead", ""), ("bullet", ""), ("step", "Sodium Hydroxide (NaOH):"), ("equation", ""),
+                     ("or", ""), ("subhead", ""), ("figure", ""), ("bullet", "(i) Distance (v):")]
+    assert made["blocks"][1]["text"] == "Two reactants combine." and made["blocks"][2]["marker"] == "1."
+    assert exact.differences(made, found) == ([], [])
+
+
+def test_an_answer_pw_ai_wrote_from_a_solution_is_asked_again_then_printed_from_the_file(tmp_path, monkeypatch):
+    # A solution without its final answer line is written by PW AI; its words are still the file's.
+    monkeypatch.setitem(KEY["answers"], "1", {**KEY["answers"]["1"], "answer": ""})
     copy, session = _write(tmp_path, [REWORDED, REWORDED])
     assert [c["kind"] for c in session.calls] == ["answers A", "answers again"]
     assert "THE FILE'S SOLUTIONS ARE VERIFIED: FORMAT THEM, NEVER CHANGE THEM" in session.calls[0]["system"]
     assert 'Q.1: added "' in session.calls[1]["text"] and '"definition"' in session.calls[1]["text"]
-    assert copy["exact"] == {"checked": ["1"], "asked_again": [], "from_file": ["1"]}
+    assert copy["exact"] == {"checked": ["1"], "asked_again": [], "from_file": ["1"], "formatted": []}
     [question] = model.copy_questions(copy)
     assert question["blocks"][0]["label"] == "Cyclic Unsaturated Hydrocarbon:"
-    assert exact.differences(question, KEY["answers"]["1"]) == ([], [])
-
-    copy, session = _write(tmp_path / "fixed", [REWORDED, FORMATTED])
-    assert copy["exact"] == {"checked": ["1"], "asked_again": ["1"], "from_file": []}
-    copy, again = _write(tmp_path / "fixed", [])                         # Try again: both answers are reused
-    assert not again.calls and copy["exact"]["asked_again"] == ["1"]
+    copy, again = _write(tmp_path, [])                                   # Try again: both answers are reused
+    assert not again.calls and copy["exact"]["from_file"] == ["1"]
 
 
 # --------------------------------------------------------------------------- final check

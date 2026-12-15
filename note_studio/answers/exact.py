@@ -46,8 +46,9 @@ def words(text: str) -> list[str]:
 
 
 def _source_words(found: dict) -> list[str]:
-    pieces = [found.get("answer") or "", *(found.get("points") or []),
-              found.get("or_answer") or "", *(found.get("or_points") or [])]
+    # in the copy's order: the Ans lines of both choices, then each part's lines
+    pieces = [found.get("answer") or "", found.get("or_answer") or "", *(found.get("points") or []),
+              *(found.get("or_points") or [])]
     return [w for piece in pieces for w in words(piece)]
 
 
@@ -66,7 +67,7 @@ def differences(entry: dict, found: dict) -> tuple[list[str], list[str]]:
     missing, added = [], []
     for tag, a, b, c, d in SequenceMatcher(None, source, copied, autojunk=False).get_opcodes():
         if tag in ("delete", "replace"):
-            missing += source[a:b]
+            missing += [w for w in source[a:b] if w not in FORMAT_WORDS]     # "Main Question:" printed as "Main:"
         if tag in ("insert", "replace"):
             added += [w for w in copied[c:d] if w not in FORMAT_WORDS]
     return missing, added
@@ -82,36 +83,134 @@ def problem_words(missing: list[str], added: list[str]) -> str:
     return "; ".join(said)
 
 
+_BULLET = re.compile(r"^\s*[•●▪◦‣∙·■□➤➢]\s*")
+_ARROW = re.compile(r"[→⇌⟶⇒]|\[\[\s*MATH")
+# The label the file prints before a choice's final answer ("Main: ...", "OR Question: ..."): the copy
+# prints its own, so the file's is not printed twice.
+_CHOICE_LABEL = re.compile(r"^\s*(?:main(?:\s+question)?|or(?:\s+(?:part|question))?|मुख्य(?:\s+प्रश्न)?|अथवा)\s*[:：—–-]\s*",
+                           re.I)
+
+
 def _block(point: str) -> dict:
-    """One verified point as a block, its words untouched."""
-    text = str(point or "").strip()
+    """One verified line as a block, its words untouched: only the dot, number or label the file
+    prints before it decides how it is set."""
+    raw = str(point or "").strip()
+    text = _BULLET.sub("", raw).strip()
+    dotted = text != raw
     if _EQUATION.match(text):
         return {"type": "equation", "text": text}
     step = _STEP.match(text)
     if step:
+        lead = _LEAD.match(step.group(2).strip())
+        if lead and len(lead.group(1).split()) <= 8 and "[[" not in lead.group(1):
+            return {"type": "step", "marker": f"{step.group(1)}.", "label": lead.group(1).strip() + ":",
+                    "text": lead.group(2).strip()}
         return {"type": "step", "marker": f"{step.group(1)}.", "label": "", "text": step.group(2).strip()}
+    if text.endswith((":", "：")) and len(text.split()) <= 14 and "[[" not in text:
+        return {"type": "subhead", "text": text}
     lead = _LEAD.match(text)
     if lead and len(lead.group(1).split()) <= 8 and "[[" not in lead.group(1):
         return {"type": "bullet", "label": lead.group(1).strip() + ":", "text": lead.group(2).strip()}
-    return {"type": "text", "text": text}
+    if not dotted and ":" not in text and _ARROW.search(text) and len(text.split()) <= 16 and not text.endswith("."):
+        return {"type": "equation", "text": text}          # an equation the file sets on its own line
+    return {"type": "bullet", "label": "", "text": text} if dotted else {"type": "text", "text": text}
+
+
+def _point_blocks(points) -> list[dict]:
+    """The file's points as blocks, in order; a point of several lines becomes a block per line."""
+    blocks = []
+    for point in points or []:
+        for line in str(point or "").split("\n"):
+            if _BULLET.sub("", line).strip():
+                blocks.append(_block(line))
+    return blocks
+
+
+def _figure_block(ref: dict) -> dict:
+    return {"type": "figure", "figure": {"kind": "other", "description": "The diagram in the file's solution",
+                                         "labels": [], "caption": "", "ref": ref, "new_drawing": False}}
+
+
+def _same(text) -> str:
+    return re.sub(r"[\s_^{}•●▪◦‣∙·*]+", "", str(text or "")).casefold()
+
+
+FIRST = "\u0001"          # as a "figure_after" line: the picture opens the part (it follows the question's label)
+
+
+def _placed(blocks: list[dict], figures: list[dict] | None, after: list[str] | None) -> list[dict]:
+    """The part's blocks with the file's diagrams where the file draws them: after the line printed
+    just above each (``after``; FIRST: before every line), else at the end of the part."""
+    blocks = list(blocks)
+    opening = 0
+    for index, ref in enumerate(figures or []):
+        line = (after or [])[index] if index < len(after or []) else ""
+        if line == FIRST:
+            blocks.insert(opening, _figure_block(ref))
+            opening += 1
+            continue
+        anchor = _same(line)
+        spot = None
+        if anchor:
+            for n, block in enumerate(blocks):
+                words = _same(f"{block.get('marker') or ''}{block.get('label') or ''}{block.get('text') or ''}")
+                if block.get("type") != "figure" and words and (anchor.endswith(words) or words.endswith(anchor)):
+                    spot = n
+        blocks.insert(len(blocks) if spot is None else spot + 1, _figure_block(ref))
+    return blocks
+
+
+def _unlabelled(text) -> str:
+    return _CHOICE_LABEL.sub("", _BULLET.sub("", str(text or "")).strip(), count=1)
+
+
+def _lines(text) -> list[str]:
+    return [line for line in (_BULLET.sub("", part).strip() for part in str(text or "").split("\n")) if line]
+
+
+def _ans(found: dict, language: str) -> tuple[list[str], bool]:
+    """(the Ans lines in the file's words, whether the solution has an OR part)."""
+    from .answer import CHOICE_WORDS
+
+    main, other = CHOICE_WORDS.get(language, CHOICE_WORDS["english"])
+    if found.get("or_answer") or found.get("or_points"):
+        first = " ".join(_unlabelled(line) for line in _lines(found.get("answer")))
+        second = " ".join(_unlabelled(line) for line in _lines(found.get("or_answer")))
+        return [f"{main}: {first}".strip(), f"{other}: {second}".strip()], True
+    return _lines(found.get("answer")), False
+
+
+def formatted(question: dict, found: dict, language: str, figures: list[dict] | None = None,
+              or_figures: list[dict] | None = None) -> dict:
+    """A solved question's answer made from the file alone: no PW AI call, so nothing can be reworded
+    and nothing is waited for (the user, 14 Dec 2026: "content is already there you have to just
+    formati it in cpy style"). ``figures`` and ``or_figures`` are the file's own drawings for the
+    main answer and for its OR part (REFs); ``found`` may say after which line each is drawn
+    ("figure_after", "or_figure_after")."""
+    ans, choice = _ans(found, language)
+    blocks = _placed(_point_blocks(found.get("points")), figures, found.get("figure_after"))
+    if choice:
+        blocks += [{"type": "or"}] + _placed(_point_blocks(found.get("or_points")), or_figures,
+                                            found.get("or_figure_after"))
+    else:
+        blocks += [_figure_block(ref) for ref in or_figures or []]
+    return {"number": str(question["number"]), "ans": ans, "blocks": blocks}
 
 
 def from_key(entry: dict, question: dict, found: dict, language: str) -> dict:
     """The answer printed from the file itself: its final answer as the Ans line, its points in order
-    as blocks. Figure blocks PW AI placed are kept at the end of their part."""
-    from .answer import CHOICE_WORDS, _part_range
+    as blocks. Figure blocks PW AI placed are kept at the end of their part. A question whose
+    solution has an OR part prints both, whether or not the file prints the two questions."""
+    from .answer import _part_range
 
-    main, other = CHOICE_WORDS.get(language, CHOICE_WORDS["english"])
     blocks = list(entry.get("blocks") or [])
     figures_main = [b for b in blocks[slice(*_part_range(blocks, "main"))] if b.get("type") == "figure"]
     figures_or = [b for b in blocks[slice(*_part_range(blocks, "or"))] if b.get("type") == "figure"] \
         if any(b.get("type") == "or" for b in blocks) else []
-    choice = bool(question.get("or")) and (found.get("or_answer") or found.get("or_points"))
+    ans, choice = _ans(found, language)
     if choice:
-        ans = [f"{main}: {found.get('answer') or ''}".strip(), f"{other}: {found.get('or_answer') or ''}".strip()]
-        new = [_block(p) for p in found.get("points") or [] if str(p).strip()] + figures_main + [{"type": "or"}] + \
-            [_block(p) for p in found.get("or_points") or [] if str(p).strip()] + figures_or
+        new = _point_blocks(found.get("points")) + figures_main + [{"type": "or"}] + \
+            _point_blocks(found.get("or_points")) + figures_or
     else:
-        ans = [line for line in str(found.get("answer") or "").split("\n") if line.strip()] or list(entry.get("ans") or [])
-        new = [_block(p) for p in found.get("points") or [] if str(p).strip()] + figures_main
-    return {**entry, "ans": ans, "blocks": new}
+        new = _point_blocks(found.get("points")) + figures_main + figures_or
+    return {**entry, "ans": ans or list(entry.get("ans") or []), "blocks": new}
