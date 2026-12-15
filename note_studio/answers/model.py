@@ -245,7 +245,8 @@ _SPAN_LEAD = re.compile(r"^(?:\s*(?:\((?:[ivx]{1,4}|[a-z]|\d{1,2})\)|\d{1,2}\.(?
 _FRACTIONS = {"½": (1, 2), "⅓": (1, 3), "⅔": (2, 3), "¼": (1, 4), "¾": (3, 4), "⅕": (1, 5),
               "⅖": (2, 5), "⅗": (3, 5), "⅘": (4, 5), "⅙": (1, 6), "⅚": (5, 6), "⅛": (1, 8),
               "⅜": (3, 8), "⅝": (5, 8), "⅞": (7, 8)}
-_MATH_BASE = r"(?:\d+(?:\.\d+)?|[A-Za-z])"
+# a number may be grouped by commas, Indian or western: "99,994 / 1,00,000" is one fraction (row 35, 15 Dec 2026)
+_MATH_BASE = r"(?:\d{1,3}(?:,\d{2,3})+(?![\d,])(?:\.\d+)?|\d+(?:\.\d+)?|[A-Za-z])"
 # A power: ^2, ^{-1}, ^(−1), x², or a sign-and-digits superscript.
 _MATH_EXP = r"(?:\^(?:\{[-−+]?\w+\}|\([-−+]?[\w.]+\)|[-−+]?\d+|[A-Za-z])|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)"
 # A bracketed operand of a slash fraction, "(a + b)/2", "1/(ωCR)"; never a part label such as "(i)".

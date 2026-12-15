@@ -789,6 +789,26 @@ def test_a_typed_root_sign_is_drawn_as_a_root_and_stays_in_its_line():
     assert docx_writer._inline_base(made) is not None
 
 
+def test_a_line_with_formula_pictures_has_its_space_above_as_empty_lines(tmp_path):
+    """Row 35 (15 Dec 2026): an "OR:" answer line at the top of a page printed its fractions a line below its
+    text: Google drops a paragraph's space above for the text there, not for its floating pictures."""
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    question = copy["sections"][0]["questions"][0]
+    question["ans"] = ["Main: tan^{−1}([[MATH_INLINE: \\frac{y}{x}]]) = log|x| + C",
+                       "OR: [[MATH_INLINE: \\frac{4}{7}]] tan^{−1}([[MATH_INLINE: \\frac{x}{4}]]) + C"]
+    out = tmp_path / "or.docx"
+    docx_writer.build(copy, {}, out, printer="google")
+    doc = Document(str(out))
+    for paragraph in doc.paragraphs:
+        if paragraph._p.xpath(".//wp:anchor") and paragraph.text.strip("​\t "):
+            spacing = paragraph._p.find(qn("w:pPr") + "/" + qn("w:spacing"))
+            assert spacing is None or int(spacing.get(qn("w:before")) or 0) == 0, paragraph.text
+    line = next(p for p in doc.paragraphs if "OR:" in p.text)
+    before = line._p.getprevious()
+    assert not "".join(t.text or "" for t in before.iter(qn("w:t"))).strip("​\t ")   # the empty line above it
+    assert before.find(qn("w:pPr") + "/" + qn("w:keepNext")) is not None
+
+
 def test_text_mode_symbols_in_a_formula_picture_are_drawn_as_symbols():
     """Row 41 (15 Dec 2026): the copy Google prints drew \\text{\\textpi} as a tab box and "extpi"."""
     assert docx_writer.for_mathtext(r"\frac{\text{\textpi} R^2 H}{\text{\textpi} r^2 h}") == \

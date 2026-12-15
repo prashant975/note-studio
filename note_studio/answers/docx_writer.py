@@ -1338,6 +1338,18 @@ class _Writer:
         self.paragraph()
         self.lines += 1
 
+    def lines_above(self, before: int) -> int:
+        """The space above a line whose formulas float as pictures, written as empty ruled lines; returns 0,
+        the space left to set. At the top of a page Google drops a paragraph's space above for its text but
+        not for its pictures, so they printed a line below their text (row 35, 15 Dec 2026: an "OR:" answer
+        line at the top of page 7)."""
+        spare = int(before or 0) + int(self.gap or 0)
+        self.gap = 0
+        for _ in range(spare):
+            self.paragraph(keep=True)                      # kept with the line it is above
+            self.lines += 1
+        return 0
+
     def line(self, pieces: list, *, left: int = 0, hanging: int = 0, align=None, keep: bool | None = None,
              before: int = 0, tab: int = 0, underline: bool = False):
         """One body line from pieces of (runs, colour, size): two ruled lines high when it
@@ -1358,6 +1370,7 @@ class _Writer:
                 return
         size = max((size for runs, _, size in pieces if runs), default=12)
         if display and self.printer == "google":
+            before = self.lines_above(before)
             _, color, _ = next(piece for piece in pieces if piece[0])
             if self.google_display(every[0], color=color, size=size, left=left, hanging=hanging, align=align,
                                    keep=keep, before=before, tab=tab):
@@ -1475,6 +1488,7 @@ class _Writer:
         writer breaks the lines itself from Calibri's widths; each small formula floats at a tab stop
         in its place, and a formula too tall or too wide for a line of text gets a line of its own,
         with the full stop or comma after it."""
+        before = self.lines_above(before)
         start = left / 20
         right = TEXT_WIDTH / 20 - LINE_ROOM_PT
         atoms = self.google_atoms(pieces, right - start)

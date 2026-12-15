@@ -52,6 +52,14 @@ def test_a_quantity_and_its_unit_before_a_spaced_slash_is_no_fraction():
     assert "\\frac{a}{b}" in model.math_markup("so a / b = 2", plain_math=True)
 
 
+def test_a_number_grouped_by_commas_is_one_side_of_its_fraction():
+    # row 35, 15 Dec 2026: "99,994 / 1,00,000" printed 99, then 994 over 1, then ,00,000
+    marked = model.math_markup("(a) 3 / 1,00,000; (b) 99,994 / 1,00,000; (c) 6,99,988 / 10^10", plain_math=True)
+    assert "\\frac{3}{1,00,000}" in marked and "\\frac{99,994}{1,00,000}" in marked
+    assert "\\frac{6,99,988}{10^{10}}" in marked
+    assert model.math_markup("₹ 3,00,000, ₹ 2,00,000", plain_math=True) == "₹ 3,00,000, ₹ 2,00,000"
+
+
 def test_bold_markers_keep_scripts_bold():
     assert _looks("**Cu^{2+}** ions") == [("Cu", True, "", ""), ("2+", True, "sup", ""), (" ions", False, "", "")]
     assert all(r.bold for r in model.runs("H_2SO_4 is an acid", bold=True))

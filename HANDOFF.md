@@ -85,6 +85,14 @@ question checked as printed in order in rows 29, 33, 39 and 44). The 27 wrong ro
 - A free scan of the saved answers of all 66 rows found these in rows 5, 30, 31, 33, 34, 35, 41, 43 and 46:
   they were made again on .11.
 
+**2026.12.15.12, from the .11 remake (9 rows: 8 clean, row 35 flagged).**
+- `docx_writer.lines_above`: the space above a line whose formulas float as pictures is written as empty
+  ruled lines (kept with the line). At the top of a page Google drops a paragraph's space above for its text
+  but not for its floating pictures, so an "OR:" answer line printed its fractions a line below its text
+  (rows 35, 44, 47; found by a free scan of every row's PDF, `scratchpad/sheet_run/or_top_scan.py`).
+- `model._MATH_BASE`: a number grouped by commas, Indian or western, is one side of its fraction ("99,994 /
+  1,00,000" printed 99, then 994 over 1, then ,00,000; row 35).
+
 **Still open.** In the copy Google prints, a long maths line with an integral sign and several fractions can
 print a fraction out of place or over a sign (rows 37 Q.14, 47 Q.1); d²y/dx² is too tall for a line of text
 and takes a line of its own (row 47). Test prints show it only on some lines (the en dash, θ and a plain "−"
