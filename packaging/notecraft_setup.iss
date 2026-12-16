@@ -20,7 +20,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputDir}
-OutputBaseFilename={#AppName}_Setup
+; NoteCraft.exe, as QBG One's "QBG One.exe" (the owner, 9 December 2026); the builder also
+; names it NoteCraft_Setup_<version>.exe for the release folder.
+OutputBaseFilename={#AppName}
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern

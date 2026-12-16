@@ -1,5 +1,2264 @@
 # Note Studio — Handoff (newest first)
 
+## NoteCraft 2026.12.16.x: fractions in their place on every maths line, a root over a group, a folder link in the answer-copy sheet — 16 December 2026
+
+The user: "yes fix the fraction overlap in row 47 and run for the rest new added". 30 rows (68-97) had been added to
+the "Answer copy" sheet.
+
+**Why row 47's fractions printed over the words (the copy Google prints).** Each fraction picture floats at a tab
+stop the writer works out from its own text widths. `text_width.CAMBRIA_MATH` had ∫ at 450 (Google prints it at
+587), √ at 600 (658), and the Greek letters, ℝ, ∥, ≪ ≫ ⇌ a little narrow. On "∫ (log x)²/x dx = ∫ t² dt = …" the
+text ran 0.05 pt past the first stop, its tab jumped to the next stop, and every picture after it printed over the
+wrong words (rows 33, 35, 37, 38, 44, 47 had it). The widths are now measured from the copies Google printed on
+15 Dec (`scratchpad/r47/measure.py`: every character's advance, the last character of each font piece too).
+- `docx_writer.TAB_SLACK` (1.5 % of the text since the last stop) is added to the room before each picture, in
+  the line packing (`google_line.width_of`) and in the line itself, so a width a little off never runs past a stop.
+- `AFTER_FORMULA_PT` 0.6 -> 1.5: "π/4)" printed the bracket against the 4.
+- `INLINE_SHRINK` 0.9: a fraction a little too tall for a line (d²y/dx², 19.3 pt) is drawn 90 % in the line, not
+  on lines of its own with the sentence running on under it.
+- `_Writer.below`: `google_display` records how far a whole-line formula reaches into the next line;
+  `google_text_line` starts a line one ruled line lower when its picture would reach into it (Q.6).
+- `model._root_groups`: "√{b_{xy} · b_{yx}}" written in the text (with tagged fractions inside) is one
+  `\sqrt{…}` picture (Q.12 printed the braces).
+
+**Folder link (row 87).** The paper cell linked a Drive folder ("Hindi_Elective_2026") holding the paper PDF and
+"…_Complete_AnswersBook.docx". `answer_sheet.read` keeps `paper_folder` when the cell has no file link;
+`sheet_rows` -> `from_folder`: the file named for answers/solutions/key/marking scheme is the key, the one other
+PDF/Word/Google Doc the paper; anything else leaves the row unlinked. Row 82 has only its task code (nothing to make).
+
+**Also (2026.12.16.2, found on the remade and new rows).**
+- `docx_writer._MARKED_LETTER` takes Greek letters: "τ⃗" printed its arrow beside τ, wider than counted, and row 33's
+  "p⃗ × E⃗ = 0" moved onto the wrong words. It is now a small picture like "p⃗".
+- `_SUB_LETTER` / `_SUP_LETTER`: "Cₚ", "aₙ", "xⁿ" printed an empty box (Google's Calibri and Cambria Math lack those
+  letters; rows 83, 89). `google_text` and `google_atoms.add_text` set them as small letters, as "x_1".
+- `checks._choices`: a choice question whose solutions answer one choice only ("any one passage", row 87) is not
+  reported; the copy prints what the file has. With no solutions file, or when they answer the OR too, it still is.
+
+**Also (2026.12.16.3).** The user, mid-turn: "if diagram is needed then use ai to generate the diagram", then
+"and re edit them".
+- `figures.asked_drawings(copy, paper)` (run after `checks.tidy` when diagrams are drawn): a question, or its OR
+  side, whose reading says `asks_diagram` and whose answer shows no figure gets a figure with `new_drawing` and
+  `asked` set, its description taken from the question and the answer's lines about a diagram, placed after the
+  first of those lines. `_make` draws an `asked` figure even when the copy is formatted from the file. The run page
+  lists "Diagrams the questions ask for". A diagram the file has always wins.
+- `typed._ANSWER_LINE`: "ANSWER: …" / "FINAL ANSWER: …" on the answer's own line marks the question solved
+  ("Verified Solutions" files, rows 68, 71, 76, had 0 solved questions, so their framed diagrams were never
+  taken).
+- 2026.12.16.4: `figures.ASKED_CHECK` / `ASKED_DRAW` (`ASKED_VERSION` in its identity). Row 41's histogram was
+  refused 4 times (₹17): the check said "exactly these labels: (no labels)", so the drawing without axis labels
+  and then the one with them were both unfit. An asked drawing is now checked for the names, units and values
+  its description gives and asked to show them; offline it passed at the first try (₹1.71).
+- 2026.12.16.5: `answer_sheet._same_paper`. Row 87 (paper cell = a Drive folder) was made and saved in Drive,
+  but `mark` refused its links ("row 87 no longer links the same question paper"): the run keeps the paper file
+  found in the folder, while the row read again has only the folder. A folder row is now compared by the paper
+  its folder holds now; a folder that holds another paper is still never written over.
+- `figures` imports `answer.number_key` at the top: imported inside the function it re-bound the package's
+  `answer` attribute under the tests' stand-ins.
+
+**Checked.** Row 47 rebuilt offline from its saved reading and printed through Google: every page clean,
+`scratchpad/r47/overlap_scan.py` (a formula picture over a character of its line) finds none; the old copies of
+rows 33, 35, 37, 38, 44, 47 have them and are made again on this version.
+
+## NoteCraft 2026.12.15.9: a diagram in every part, OR choices printed as "(b) [OR]", whole numbers and fractions, and a Problem column that lists only what to fix — 15 December 2026
+
+The user, after the sheet's 38 rows were made again: "if it was fixed then why in sheet there is still problem
+is shown", then "yes clean the sheet and fix the wrong rows". 40 rows said "Done, needs a look". 25 of them had
+been made on older versions (their notes were stale), most notes were about marks the file itself never prints,
+and a few were real faults in the copy.
+
+**Real faults found (each checked against the file, no AI).**
+- Card files ("Complete Explanations & Answers": every part in its own box, "Question 3 (iii)") read by PW AI
+  as one question per part lost the diagram drawn inside a part: rows 4, 5, 6, 30, 31, 32, 41, 42, 45.
+  `typed.questions` now records which part each framed diagram sits in (`figure_parts`: the label's part, or the
+  part a "(c) …" line opens; none when another question's heading lies between) and the last text line before
+  it; `_part_figures` gives it to that part's answer when the reading gave none. A stroked card that holds a
+  label is searched for an inner panel too (row 6 Q.1(d)). `pictures._held` still keeps each picture once.
+- Numbers cut by the step pattern: "0.6990" printed as "6990" (row 36), "3) = 0" (37), "0.5 mol" (32),
+  "34.5 = 30" (38), "1.390" (40). `exact._STEP` no longer takes a number that goes on as a step, and a wrapped
+  line is joined back to its line (`_GOES_ON`, `_wrapped`).
+- Maths: "\text…" eaten by JSON ("extpi", row 41) is mended (`model.printable`, `typeset.ai.latex_escapes`), a
+  raw `[[MATH_INLINE:` tag is never printed (`model.mended_tags`), and text-mode symbols print as symbols
+  (`docx_writer.KIT_SYMBOLS`). `typed._fractions` takes the whole line over and under the bar, with its scripts
+  (rows 37 Q.4, 46 Q.20, 47).
+- Row 55: the file prints OR choices as "(b) [OR]" under "28. (a)"; the reading had none of Q.21, 28, 30-33's
+  OR answers. `typed._numbered_or` takes them from the file.
+- Row 63: the file labels Q.2.(i) as just "2". `paper.first_part_named` renames a bare number read beside its own
+  parts to the one part the key answers and the paper lacks, and drops the bare number's mixed answer.
+
+**False alarms removed.**
+- `answer_sheet.problems` leaves "Marks" and "Part marks" notes out of the row (they stay on the run page and in
+  the report): the copy prints no marks label for a part the file gives none.
+- `final_check._no_bad_glyph`: a "missing glyph" PW AI reports on a page whose text has no bad character is not
+  kept (rows 57 and 60: an ordinary hyphen).
+- `coverage.free_check` checks only the solution's words (never the question words PW AI guesses for a
+  solutions-only file, row 4), skips answers that hold the file's pictures (row 16's map key), and allows words
+  glued in the file (row 30).
+- `checks.py`: "(A) I." and "1." parts are found; a choice the solutions file answers is enough (PW AI must
+  still answer every part); a diagram the file itself never draws (`file_draws` False) is not reported lost.
+
+**Tests.** New in test_answer_typed (part diagrams, OR from "(b) [OR]", whole fractions), test_answer_checks,
+test_answer_sheet (marks notes stay out of the row), test_answer_paper (`first_part_named`), test_answer_quality
+(free check, glyph), test_answer_model and test_answer_docx (maths printing). 309 answer tests pass.
+
+**Built and installed 2026.12.15.9** (guards clean: nothing lost, no original touched, drift clean). The 16
+flagged rows not remade (3, 9, 10, 11, 17, 18, 21, 22, 26, 29, 33, 39, 43, 44, 52, 66) had only marks notes:
+their Status was rewritten to "Done" from their saved reports with `answer_sheet.problems` (free; every
+question checked as printed in order in rows 29, 33, 39 and 44). The 27 wrong rows were pressed Try again.
+
+**Found on the remake, fixed in 2026.12.15.10.** Try again reused two saved checks made by the old version:
+- `final_check._identity` matched a saved review on the copy's words only. Today's maths fixes change how the
+  same words print, so row 41's old review ("extpi", a raw tag) was reported for a Word file that no longer has
+  them. The identity now holds the printed pages' text too: a copy that prints differently is checked again
+  (about ₹2), one that prints the same is still reused.
+- `coverage.ensure` reused a saved free check (row 4's old notes on question words the copy never prints). A
+  saved check that the app made from the file's text is now made again (it costs nothing); a PW AI review is
+  still reused.
+
+**Also in 2026.12.15.10, from the remade rows' findings (each checked on the file or a test print).**
+- `model._SUB/_SUP`: a script may hold one script of its own (`E°_{Sn^{2+}/Sn}` printed raw in row 36;
+  `e^{-sin^{-1} y}` in row 37); the inner script's characters print inside the outer one.
+- `model.math_markup`: "16⅔ m / 16.67 m" is no fraction: a one-letter top right after a number (or a maths
+  piece) with a spaced slash is a quantity's unit (row 38).
+- `docx_writer._ROOT_SIGN` in `for_mathtext` and `prepare_latex`: a typed "√" inside a formula is drawn as
+  `\sqrt`. Drawn with the typed sign, "50/√3" was too deep for a line of text, so the copy Google prints set it
+  large on a line of its own (rows 29, 35, 37, 38, 39, 44; confirmed with a test print through Google).
+- `typed._other_letters` / `_other_fractions`: a part is taken from the file's own lines (when the file's lines
+  are not rough) where the reading uses a Greek letter the file never prints there (row 46: f(2θ/3) for
+  f(2π/3)), or a fraction the file prints otherwise while the words agree (row 37 Q.4: an older reading's
+  broken "ex over x2"; row 39 Q.6: "OA = OB" read into 70°/2). The same maths written two ways (√ or \sqrt, ×
+  or \times, ° or ^\circ, î or \hat\imath) counts as the same; a free survey of the sheet's 66 runs found 3
+  parts, all real faults.
+- `engines/answers.py`: `first_part_named` runs before the file check too, so PW AI checks the reading as the
+  copy prints it (row 63's note on "2" merging 2.(i) and 2.(ii)).
+- `checks._parts`: two parts printed as the question's two choices, "Main: …" and "OR: …", are both answered
+  (row 54's Q.10 I and II).
+
+**2026.12.15.11, from the .10 remake (16 rows: 13 clean, 34, 41 and 47 still flagged).**
+- `docx_writer.for_mathtext`: text-mode symbols (`\textpi`, `\textsum`, `\textsurd` …) are drawn as their
+  characters; matplotlib read `\text{\textpi}` as a tab and "extpi" in the formula pictures (row 41; the
+  Word equations were already right).
+- `model`: `E°_{Ag^+/Ag}` prints "Ag+/Ag" (a sign after the inner caret); "E_cell", "K_sp", "v_max" (a
+  one-letter quantity) take the whole short word as subscript; "3d^54s^1" is 3d⁵ 4s¹ (an orbital's electrons,
+  then the next shell's number); `math_markup` leaves a power inside a "_{…}" script to the script, so an
+  answer line's "d_{x^2−y^2}" no longer prints its braces (row 34).
+- A free scan of the saved answers of all 66 rows found these in rows 5, 30, 31, 33, 34, 35, 41, 43 and 46:
+  they were made again on .11.
+
+**2026.12.15.12, from the .11 remake (9 rows: 8 clean, row 35 flagged).**
+- `docx_writer.lines_above`: the space above a line whose formulas float as pictures is written as empty
+  ruled lines (kept with the line). At the top of a page Google drops a paragraph's space above for its text
+  but not for its floating pictures, so an "OR:" answer line printed its fractions a line below its text
+  (rows 35, 44, 47; found by a free scan of every row's PDF, `scratchpad/sheet_run/or_top_scan.py`).
+- `model._MATH_BASE`: a number grouped by commas, Indian or western, is one side of its fraction ("99,994 /
+  1,00,000" printed 99, then 994 over 1, then ,00,000; row 35).
+
+**Still open.** In the copy Google prints, a long maths line with an integral sign and several fractions can
+print a fraction out of place or over a sign (rows 37 Q.14, 47 Q.1); d²y/dx² is too tall for a line of text
+and takes a line of its own (row 47). Test prints show it only on some lines (the en dash, θ and a plain "−"
+lines print right), so the cause is not found yet. Scratch test: `scratchpad/sheet_run/root_frac.py "<line>"`.
+
+## NoteCraft 2026.12.15.8: no page heading inside an answer, the team's other file layouts, and the whole "Answer copy" sheet run 3 at a time (all 66 rows made, the faulty ones made again) — 15 December 2026
+
+A team member on the Science copy (WhatsApp, Q.14): "baaki sab sahi h bas ye beech m paper code vagera likha aa
+gya h": the line "SECTION — B (SOLUTION KEY) Code No. 31/1/1" was printed inside Q.14's answer. The user: "there
+is one correction and then start runing it from the sheet … if possible then run 3 note at a time and set it
+default". Three at a time was already the default (`job_queue.AT_ONCE_DEFAULT = 3`, nothing stored over it).
+
+**The fault.** `typed.py` took the heading printed at the top of the next page as the last ANSWER line of the
+question before it (Section C's heading sat in Q.24 the same way), and `typed.complete` put that in place of
+the reading's answer.
+
+**What changed (all in `note_studio/answers` and `engines/answers.py`; no engine copy touched).**
+- `paper.py`: `running_line`, `section_heading`, `_answer_lines`: a section heading, a paper-code line or
+  "Page 3 of 13" is no line of an answer; `normalise_key` drops them from PW AI's answers too.
+- `typed.py`, after a free survey of the 66 files the team had put in the sheet (their layouts differ):
+  - `_mark_running`: a line is also a running line when the same words (numbers aside) sit at the same height in
+    the top or bottom tenth of 3 or more pages (footers such as "… Q.P. Code 30/1/1 • Complete Explanations &
+    Answers", multi-row section banners). A section heading ends the question before it.
+  - Labels as the files print them: "Question 1 (a)", "Question 1 (a) & 1 (b)", "Question 6 (c) & Question 7 (a)",
+    "Question 22 OR", "Question 22 (B) OR", "Question 1 (Main & OR)". Parts of one number are one question with
+    "(a)" lines; an OR label fills the OR part.
+  - `rough` / `mixed`: stacked maths, matrices and tables come out of a PDF in pieces. Such a part is not taken
+    from the file; where the reading is short of it by a quarter, the question goes back to PW AI
+    (`done["unread"]` -> `coverage.ensure(also=…)`).
+  - A reading numbered by part ("1 (a)", "10 (a) & 10 (b)") is matched to the file's "Question 1" by base number
+    (`typed._base`, `coverage.base_number`): run 36 had printed five questions twice and re-read 11 pages.
+  - `_own_words`: question or part text the file does not print is blanked (PW AI writes it for a solutions-only
+    file, whatever the prompt says). `_without_running`: the file's running lines are taken out of the reading.
+- `checks.py` / `paper.check`, **after build .3 (in .4 and later)**: the sheet run marked almost every
+  copy "needs a look" for things that are no fault. Now: a file numbered by part ("1(a) & 1(b)", "1(i)(a)",
+  "1(क)") has its question numbers; a file that prints no marks at all is advice, not attention; more marks than
+  the maximum with no instructions printed (a paper with a choice of questions, answered in full) is advice;
+  a part labelled "10 (a)" or "(क)(a)" is found under its letters.
+
+**Builds.** `packaging/build_macos.py --without upsc --zip`, each "Built and import-checked".
+- 2026.12.15.1: the first, narrow fix. Not installed (the survey showed the other layouts).
+- 2026.12.15.2: installed; rows 2-4 run on it.
+- 2026.12.15.3: installed (answered in 4 s; database and categories backed up first, integrity ok; the replaced
+  app deleted). `dist/` holds only `NoteCraft_Mac_NoUPSC_2026.12.15.3.zip` (692,131,998 bytes, SHA-256
+  4029b478...0115c3b63). The sheet's 66 rows were run on it.
+- 2026.12.15.4: installed; rows 37 and 44 made on it (runs 102-104).
+- 2026.12.15.5: built, not installed (one more fault was found in row 44's copy while it built).
+- 2026.12.15.6: installed (answered in 6 s, backup first, integrity ok, the replaced app deleted); committed as
+  79acd9c and pushed. The 38 faulty rows were made again on it.
+- 2026.12.15.7: built, not installed (the change below came while it built).
+- 2026.12.15.8: **installed** (answered in 3 s, backup first, integrity ok, the replaced app deleted). `dist/` holds
+  only `NoteCraft_Mac_NoUPSC_2026.12.15.8.zip` (692,145,540 bytes, SHA-256 248da393...4f91f2). Not published to the
+  team folder. Windows has no build of this.
+
+**The sheet run** (Automation → answer copies, Foundation, 3 at a time; the app's own route).
+- Rows 2-4 on .2 (runs 34-36); row 4 again and rows 5-67 on .3 (runs 37-100): 15:44 to 16:28, 44 minutes for 64
+  copies, about 2 minutes a copy on average.
+- First pass: 63 of 66 made. Row 24 "could not be answered" (PW AI failed twice on one part): made by Try again
+  (run 101). Rows 37 and 44: "the Word file could not be made".
+- The user, during the run: "some are not generate so do it for that". Rows 37 and 44 were made on .4 and again
+  on .6 (runs 105, 106) after the two faults below. **All 66 rows have a Word file and a PDF link.** Sheet:
+  Done 6, "Done, needs a look" 60 (on .3 mostly for the false alarms above; a row made again on .6 is marked only
+  for what is real).
+- Cost: INR 610.70 for the 73 runs 34-106 (`runs.cost_inr`), plus INR 3.23 for two readings I made by script to
+  find why Q.18 and Q.19 of row 37 were not read. A hedged second asking is charged late (it is in the totals).
+- The team added a "Task code" column in A; the app finds its columns by header, so nothing shifted.
+
+**Faults found in the copies while the run was watched, all fixed in .6** (all in `note_studio/answers`,
+`engines/answers.py`):
+- **Rows 37, 44 did not finish**: the source PDF prints a glyph with no letter behind it (an empty box); it reads
+  as NUL and python-docx refused it. `model.printable` / `printable_all`, used in `paper._string`,
+  `sources._read_pdf`, `typed._page_rows` and `docx_writer.build`.
+- **Pictures of the file left out** (24 rows): PW AI's reading does not point at them. `pictures.py` (new):
+  `keep(paper, key, sources)` ties every picture of a PDF or Word file that no answer holds to the solution it sits
+  in (label above it, two-column order, "(or)" labels, logos and watermarks left out) with the line it follows
+  (`exact.FIRST`: it opens the answer). `answer._file_pictures` prints every key picture the answer left out.
+- **A question's whole box printed as a figure** (the "Complete Explanations & Answers" layout, 18 of 46 PDFs):
+  `typed._page_rows` took the bordered card as a framed diagram, so the label inside it was not seen and the card
+  went to the question before. Now a frame holding "Question N" / EXPLANATION / ANSWER is a card (`_CARD`), the
+  bordered panel inside it is the diagram (typed symbols too), and a diagram above the explanation opens the
+  answer. `typed._own_figures`: a reading saved before this (Try again reuses it) loses a figure box that holds a
+  card heading, and a diagram the file frames in another question.
+- **Questions out of order** (Q.30 printed last, Q.18 after Q.21): `paper.in_order`, called after the coverage
+  step: a few questions read out of place go back between their neighbours, with their section. Left alone:
+  numbers that restart per section, lettered numbers, a file that prints them in that order (pages).
+- **Row 37: Q.18 and Q.19 never read**, also on Try again: asked for pages 6-9 and "only questions 12, 18, 19, 21"
+  in one go, PW AI gives back Q.12 only (reproduced by script); asked for Q.18 and Q.19 on their own pages it gives
+  both. `coverage._repair` now asks each page on its own, only for the questions that start on it
+  (`ONE_BY_ONE = 10` pages; more: the 4-page groups as before); `paper.read_groups(numbers={group: [..]})`.
+  `engines/answers.py` runs `typed.complete` once more after a repair, so a question read again gets the file's
+  diagram (Q.18's semicircle).
+- `whats_new.TOURS[0]` ("Answer copies: every picture kept, no page headings", 3 steps) and the "/new" guide.
+
+**Tests and gates.** 858 passed, 21 skipped (new: `tests/test_answer_pictures.py`, card / saved-figure tests in
+`test_answer_typed.py`, `in_order` tests in `test_answer_paper.py`, page-by-page re-read in
+`test_answer_quality.py`). `data_guard` compare `_build/before_install_20261215_1.json` →
+`after_install_20261215_6.json`: nothing lost, no original touched (new: runs 34-106 and the backups). `drift
+--project .`: the known STOP (the originals are not on this Mac, every engine file counts as added; changed: 0;
+no git change under `engines/`).
+
+**The 38 faulty rows made again** (the user: "yes fixx it again and then paste that"; Try again on each row's
+last run through the app, 3 at a time, on .6; runs 107-145). Each copy replaced its Drive files, so the links in
+the sheet stayed the same.
+- Pictures left out (rows 3, 7, 12, 15, 23, 24, 25, 27, 48-51, 54-59, 61, 63-67): every copy now has the file's
+  pictures, in the answer the file prints them in (looked at: rows 7, 23).
+- Card layout / order (rows 28-31, 33, 35, 36, 38-42, 45, 47): every copy has every question number its file
+  prints, in order (row 38: 14 of 14, was 12; row 39: 1-14 in order, was 7, 8, 10 last; row 45: 3 (i), 6 (i) in
+  place).
+- Most took 16-80 s and INR 0-5 (the saved reading reused). Rows 51, 54 and 42 had a clean ("Done") earlier run, and
+  `answer_service.reuse` reuses only a failed or flagged run, so they were read again from scratch: row 54 took 6
+  minutes, INR 33.27 (PW AI's whole-file reading hung for 4 minutes).
+- **Row 24 hung** in `answer._verified`: its file has explanations and no final answer lines, so PW AI writes its
+  18 answers; they differed from the file's words, so PW AI was asked again, 6 at a time, one group after another,
+  each asking waiting up to 4.5 minutes - over 25 minutes, INR 65.13 (not shown on the stopped run's page), and what
+  still differed is printed from the file anyway. **Fixed in .8**: a changed answer is printed from the file at once
+  (`exact.from_key`), no second asking ("AI once, then format"). Run 112 ended when NoteCraft was quit for the
+  install; Try again (run 145): 35 s, INR 2.15, 18 questions, 4 diagrams, nothing to look at.
+- **False alarms fixed in .8**: `paper._numbering` reads "1.1", "1.I", "1.(v)" as question 1 (rows 49, 50, 58, 63
+  "Question 1 was not found"); `checks._labels_found` counts a part answered on a line that opens "II." (row 54).
+  Rows 49, 50, 54, 63 made again on .8 (runs 146-149, INR 0, reused): 49 and 50 clean.
+- The "missing glyph" the final check reports beside a hyphen (rows 50, 57, 60) is the checker's mistake: the PDF
+  prints "high-value" correctly (looked at, run 122 page 9).
+- Cost: INR 114.01 recorded for runs 107-149 + INR 65.13 of the stopped run 112 = INR 179.14. Today in all
+  (runs 34-149): INR 789.84.
+- Sheet: all 66 rows have a Word file and a PDF link; Status "Done" 26, "Done, needs a look" 40.
+
+**Open.**
+- What the 40 "needs a look" rows show is mostly no fault: marks the file does not print, a label style the part
+  check does not know yet ("(A) I", row 54), PW AI's final check. Real ones: row 63's file labels 2.(i) as "2";
+  row 55 (Social Science 2026) has Q.30's OR part and Q.28 (b) missing and 72 of 80 marks; row 45 (run 139) read
+  2 of 40 marks.
+- Maths set in stacked fractions still prints broken in places in Class 12 Maths copies (rows 35, 37, 41, 44, 46,
+  47: the final check names the pages). Not fixed.
+- `answer_service.reuse` does not reuse a clean run's reading on Try again (rows 42, 51, 54 paid a new reading).
+- Board names in the sheet as typed: "ICS" in rows 21, 22, 26 (a Drive folder "ICS" was made), and "ICSE" for
+  Class 12 papers that are ISC.
+- The .8 zip is not in the team folder; Windows has no build.
+
+**Gates (.8).** 858 passed, 21 skipped. `data_guard` compare `_build/before_install_20261215_8.json` →
+`after_install_20261215_8.json`: nothing lost, no original touched. Drift: the known STOP, 0 engine files changed.
+
+## NoteCraft 2026.12.14.3: a solved file becomes an answer copy in about two minutes (read once, formatted by the app, completed from the typed file) — 14 December 2026
+
+The user uploaded the same 13-page solved PDF again (run 32, on 2026.12.14.2) and watched it for over twenty
+minutes: "why it taking so much time in formating content is already there you have to just formati it in cpy
+style", "my short note making process is more fast than this", "i need full qualified copy just in few minute",
+"what ever content is availbe just made it". Run 32 was stopped at the user's word ("stop the running procees"):
+an answer copy has no stop button, so NoteCraft was asked to quit.
+
+**Why run 32 was slow (its own log).**
+- 21:06-21:07 the whole file was read once, all 30 solutions (1 min 40 s, INR 5.85). Everything was in hand.
+- Then the 2026.12.14.2 steps: a PW AI check of that reading flagged 12 of 13 pages; those pages were read again
+  (11 min; one group sat unanswered for 4.5 min, twice); PW AI wrote the 30 answers again in 4 parts (one part
+  INR 24.20), then was asked again for 22 answers it had reworded.
+- Concise notes ask PW AI once and draw the PDF themselves. The answer copy now has that shape.
+
+**What changed (all in `note_studio/answers` and `engines/answers.py`; no engine copy touched).**
+- `exact.formatted` + `answer.write`: a question the file solves is set in the copy style by the app, from the
+  file's own lines, with no PW AI call. The dot, number or label a line is printed with decides its block
+  (subhead, bullet with bold label, step, equation). "Main:" / "OR:" are printed once. PW AI writes only an
+  answer the file does not have.
+- New `answers/typed.py`: a typed PDF read from the file itself (0.08 s for 13 pages): lines with subscripts and
+  superscripts (span size and baseline), printed fractions (a short rule with words above and below becomes
+  `\frac`), dotted lines (vector bullets), each question's main part, OR part and ANSWER box, and framed
+  diagrams (a bordered box with line work, or a placed picture) cut closely and placed after the line the file
+  prints above them. `typed.complete` puts back whatever the reading left out: a missed question, a missing
+  answer, an OR part, a part with over 12% of its words missing, the diagrams, and the board / class / code / year
+  the file's name or first page gives. A question paper without EXPLANATION / ANSWER headings is left alone.
+- `coverage.free_check`: the reading is compared with the file's own text first (no AI). Words PW AI thinks were
+  changed are reported, never read again; only a missing part or question is.
+- `paper.py`: the prompt says a solutions-only file has no question text (PW AI had been writing questions from
+  the solutions) and names the OR part and its diagrams (`or_figures`); an OR part given as a second item of
+  the same number is kept. `read_groups` asks a slow group a second time beside the first (`HEDGE_AFTER`) and
+  never waits for a hung asking.
+- `engines/answers.py`: `typed.complete` runs right after the reading; PW AI draws no diagram for an answer
+  formatted from the file; a "Taken from the file itself" line in the report.
+
+**Two things tried and dropped, with the measurements.**
+- Every field of an answer required in the schema: over 4 minutes for 2 pages. Only number and answer are
+  required.
+- Reading the page groups at the same time first (the user: "do multiple ai call at a time"): 208 s and
+  INR 13.41 against 97 s and INR 5.57, and questions 24-28 were lost. Every PW AI call waits 30-60 s whatever
+  its size. One reading of the whole file stays first; the groups are the fallback.
+
+**PW AI's reading differs from one asking to the next** (the same file and prompt): complete at 57 s
+(INR 4.20), then thin at 21 s (INR 1.30) with Q.1 empty and no board or code. That is why the typed file decides.
+
+**Real runs on the user's file (scratchpad, the project's code, the app's settings).**
+- Fresh reading: Word and PDF at 66 s, done at 97 s with the final check; INR 5.57, 2 PW AI calls.
+- From the thin reading: 30 questions formatted, 6 diagrams from the file, name
+  `CBSE_Class10_Science_31-1-1_2020_Answer_Copy`; Word at 0.8 s, PDF at 11 s, final check done at 29 s.
+- The final check caught a real fault on the way (diagram boxes in the wrong order: thin strips), and with the
+  close cut it reports two faults that are in the file's own drawings (a clipped "Benzene (C6H" label, a wire
+  over "Battery + Key").
+- The copies given to the user: `~/Downloads/CBSE_Class10_Science_31-1-1_2020_Answer_Copy_first.*` (before the
+  OR parts and diagrams) and `..._Answer_Copy_full.*` (complete).
+- Paid while testing: about INR 70 (readings, final checks, and two trial runs that went the slow way).
+
+**Tests.** 839 passed, 21 skipped (829 before), run after the last edit. New: `tests/test_answer_typed.py` (6);
+changed: `test_answer_quality.py`, `test_answer_paper.py`, and `test_answer_copy.py` (the What's new order: the
+new tour is first). pyflakes clean on the changed files.
+
+**Mac 2026.12.14.3 built and installed (the user: "so fix it").**
+- `packaging/build_macos.py --without upsc --zip`: "Built and import-checked"; zip
+  `dist/NoteCraft_Mac_NoUPSC_2026.12.14.3.zip` (692,127,066 bytes, SHA-256 537d9416...f67f9e17). Not published.
+- Database and categories backed up first (`~/NoteStudio_backups/note_studio-before-install-20261214-221647.db`,
+  integrity ok). The app was swapped, answered in 3 s as 2026.12.14.3 (noupsc), signed in; the replaced
+  2026.12.14.2 app was deleted.
+- **The installed app is 4 lines behind the working tree**: `typed.py` got `done["figures"].append(number)` for
+  a whole answer taken from the file after the build. It changes only the count in the report line.
+
+**The proof in the installed app: run 33** ("Try again" on run 32, the user's 13-page file).
+- 22:17:14 start; one reading done at 22:18:05 (51 s, INR 4.57); "Taken from the file itself (no AI needed):
+  9 OR parts, the diagrams of 6 questions"; 30 questions formatted and 6 diagrams cut in under a second; Word
+  and PDF by 22:18:13 (59 s from the start).
+- The final check then took 1 min 54 s: PW AI did not answer the first asking for about 90 s and was asked
+  again (INR 1.97).
+- Complete at 173 s, INR 6.54, 2 PW AI calls. Quality report: passed; all 17 pages inspected, nothing wrong;
+  98% of the file's words in the reading; 30 answers compared word for word.
+- Q.29's diagram (the mirror of the OR part) is printed above "OR" because the file draws it there.
+
+**Gates.**
+- `after_install_20261214_2` -> `before_install_20261214_3`: nothing lost, no original touched; new are run 32's
+  files.
+- `before_install_20261214_3` -> `after_install_20261214_3`: **the guard prints STOP** for two files gone,
+  `note_studio.db-shm` and `note_studio.db-wal`. They are SQLite's working files, folded into the database when
+  the app closed for the install. The database's integrity check is ok and it holds all 33 runs; nothing else is
+  gone and no original changed.
+- Drift `--project .`: the known STOP, changed 0 in all four engines.
+
+**Release items.** `whats_new` tour "2026-12-14-answer-copy-fast"; the /new guide.
+
+**Still open.**
+- Not committed or pushed.
+- The final check runs after the files are made but before the run says Done, so a slow PW AI answer adds up
+  to 2 minutes of waiting. The Word file and PDF could be handed over first.
+- A scan (no text layer) still depends on PW AI's reading alone; `typed.py` gives nothing for it.
+- A solution with an explanation but no final answer line still goes to PW AI for its Ans line (slow, costly).
+- `tidy` joins equation coefficients to formulas ("2 NaCl" -> "2NaCl"); the user has not been asked whether
+  that counts as changing the file.
+- The 2026.12.14.2 and .3 zips are not in the team folder; Windows needs its own build.
+
+## NoteCraft 2026.12.14.2: answer copies use the concise-notes checks and keep verified solutions word for word; NoteCraft data sheet; answer copies from a sheet — 14 December 2026
+
+The user showed the Windows Runs page ("there are many issue while generating copy") and uploaded run 31 here
+(2020 CBSE Class 10 Science 31/1/1, a 13-page solutions PDF). Then:
+- "follow each relevent quality which are used in consice note making and also make notecraft data …
+  no need to store their pdf but store what the error they are facing", with the data sheet;
+- "dont use there own check use the concise note check", "because it was failng write now",
+  "all content are already verified so you have to just format them in copy style";
+- later: answer copies run from a sheet, with a second sheet and a Drive folder.
+
+**Run 31, what went wrong.**
+- The single whole-file PW AI reading of the 13 pages failed twice and returned only Q.1.
+- Every check compared against that reading, so the run passed as "complete" with 1 question.
+- The answer prompt also reworded the verified solutions and added "Definition:" / "Example:" labels.
+
+**A. Answer copies (engines/answers.py order: paper read → coverage → paper check → answers → tidy/local checks
+→ figures → Word → PDF → final check → report).**
+- `paper.read`: when the whole-file call fails, the PDF is read 4 pages at a time (`read_groups`, 3 in parallel).
+- New `answers/coverage.py`, from concise `source_coverage.py`:
+  - the question labels printed in the file are counted (`printed_numbers`);
+  - a PW AI review checks every page against the reading;
+  - missing questions are read again once from their pages;
+  - a copy still missing questions is "attention", never complete;
+  - Try again reuses `coverage.json` and does not pay twice.
+- New `answers/exact.py`:
+  - when the key is solutions or a marking scheme, the prompt says to format the file's words, never change
+    them, and add no labels;
+  - every such answer is compared word for word;
+  - a changed answer is asked again once; if it still differs, it is built straight from the file
+    (`from_key`).
+- New `answers/final_check.py`, from concise `final_quality.py`:
+  - the printed PDF is checked locally and by a PW AI review with the concise blocking kinds;
+  - only notation-only edits are accepted, then the copy is printed again;
+  - `notation_artifacts`, `chemistry_findings` and `CHEMISTRY_QUALITY_RULES` are imported from
+    engines/shortnotes (not edited).
+- The old PW AI "Second check" (`checks.review`, check.json) was removed.
+- `answer_service.reuse` copies coverage.json, answers-exact.json and final_check.json.
+
+**B. NoteCraft data (`team_record.py`, sheet "Notecraft data" 1lMhpncA…).**
+- A background thread (installed app only) scans finished runs and sends new or changed ones as one row each
+  to the "Runs" tab. It is nudged by `make_service.finish`.
+- Each row holds: key, finished, person, computer, system, version, note type, category, subject, language,
+  title, from, result, notes made, cost, minutes, and the problem in run-page words (home path removed).
+- No files are sent.
+- "People" is formulas: notes made, runs, cost and last run per person, plus a count per result.
+- Settings → System shows a "NoteCraft data" card.
+- Local table `team_record`.
+- Writes go as the team service account first, then the signed-in person.
+- On the real sheet:
+  - this Mac's 31 runs were sent as prashant.kumar15@pw.live;
+  - Sheet1 became Runs, and People was added;
+  - a bug found there was fixed: rows inserted under the header made the People formula's range move and took
+    the header's bold. Appends now OVERWRITE and the formulas use whole columns.
+- The sheet is shared with qbg-studio-bot@sage-tribute-501712-e9.iam.gserviceaccount.com as editor (it already
+  was when checked on the user's go). That account read the tabs and header with the build's key, so every
+  install can write.
+
+**C. Answer copies from a sheet (`answer_sheet.py`, Sheet automation → "Solved answer copies from a sheet").**
+- The user chose:
+  - columns Board, Class, Subject, Year, Question paper (Drive link), Solutions / answer key (Drive link, if
+    separate), Title, then Status, Word file, PDF, Problem (NoteCraft fills these);
+  - folders Board / Class / Subject;
+  - the Word file (.docx) itself as the "doc" link.
+- How it works:
+  - Write the header (empty row 1 only), Check rows (free), Make answer copies.
+  - Each row becomes one ordinary Notes-lane answer-copy run, 3 at a time, with `options["sheet"]`.
+  - The run downloads its files from Drive at its turn; a Google Doc is exported as .docx.
+  - After the copy is made, it uploads the .docx and .pdf under Board / Class / Subject. The folders fall back
+    to the paper's own board, class and subject.
+  - Uploaded files carry the appProperty `notecraft_paper`, so a copy made again replaces its files and the
+    links stay the same.
+  - It writes Status, the links and Problem into the row, only while the row links the same paper and never
+    over a filled link cell.
+- The header was written into the user's sheet "Answer copy" (1RKrC8E2…, Sheet1); the folder is "Anwer copy"
+  (1AOXYJqt…).
+- No copy has been made from the sheet yet: that is paid.
+
+Tests: test_answer_quality.py (11), test_team_record.py (18), test_answer_sheet.py (16). test_answer_copy,
+test_answer_checks and the tour test were changed. Full suite 829 passed, 21 skipped (it was 789 / 21). One run
+earlier had a one-off failure in `test_notes_qc_engine` (a queue timing test); it passed alone and on the rerun.
+
+Gates: `data_guard` snapshots `_build/after_answer_concise_checks_20261214.json` and (after C)
+`_build/after_answer_sheet_20261214.json`, each compared with `after_install_20261214_1.json`:
+- nothing lost, no original touched;
+- new: run 31's files; changed: `note_studio.db` and the sheet token;
+- drift `--project .`: the known STOP, with 0 engine files changed.
+
+Release items are ready: `whats_new` tour "2026-12-14-answer-copy-checks", and the /new, /automation and
+/settings guides.
+
+The user then said "yes share it, build and install and push".
+
+**Mac 2026.12.14.2 built (`--without upsc --zip`) and installed** (21:05). Log: `_build/build_macos_20261214_2.log`.
+- The open NoteCraft was the one opened at 11:47 after the morning install; nothing was running or waiting in
+  it. It was asked to quit (AppleScript) and closed.
+- The database (SQLite backup, integrity ok) and categories were copied to
+  `~/NoteStudio_backups/*-before-install-20261214-210529`.
+- The new app was moved in, quarantine cleared, and opened. It answered in 3 s as 2026.12.14.2:
+  - Settings says "Signed in as prashant.kumar15@pw.live";
+  - Sheet automation shows "Solved answer copies from a sheet";
+  - Settings → System → NoteCraft data says "Up to date", 31 sent, 0 waiting.
+- The replaced 2026.12.14.1 app was deleted. Only `/Applications/NoteCraft.app` remains.
+- `dist/NoteCraft_Mac_NoUPSC_2026.12.14.2.zip` (692 MB, SHA-256 96817369…a213) is kept for the team folder.
+  It is not published. The Windows PC already showed a 2026.12.14.2 of its own; the file names keep the Mac and
+  Windows updates apart.
+- Gates `before_install_20261214_2` → `after_install_20261214_2`: nothing lost, no original touched;
+  `note_studio.db` changed. Drift: the known STOP, changed 0.
+
+## Answer copy: 16 print issues from a CISCE Class 12 Maths copy fixed; Mac 2026.12.14.1 built and installed — 14 December 2026
+
+The user sent a generated PDF (CISCE Class 12 Mathematics 1226-860, 28 pages) and 3 screenshots: "see what are
+the issue is commimng and list it down", then "yes fix all of them". That run was made on the Windows PC, so it
+was checked with a test copy modelled on that paper. The test copy was printed the app's way: a temporary Google
+Doc in prashant.kumar15@pw.live, exported, then deleted. Then the user said "build and install", "and push".
+
+What was wrong, and what changed:
+- **Matrices and determinants printed as "b−c & c−a \ …"** (Q.2, Q.7, Q.15(iv)).
+  - New `typeset/latex_blocks.py` splits `\begin{…matrix}`, `cases`, `array` and `aligned` into rows and cells.
+  - Word: `docx_writer.build_omath` writes native `m:m` grids inside `m:d` brackets, with `^T` / `^{-1}` after
+    a block.
+  - Google: `formulas.render` composes the grid itself (`_composed`) and draws the brackets with PIL.
+  - Text fallback: "[2, 3; 1, 2]".
+  - `model.bare_latex` keeps a whole `\begin…\end` as one formula when it has no tags.
+  - `formulas.py` is shared with the B.Sc. notes, so their matrices are now drawn too (before, they were refused
+    and printed as text). `test_typeset_notes` was changed to match.
+- **The Google copy's lines with formulas** (Q.7 ran off the page; fractions dropped onto lines of their own,
+  leaving lines with only "." or ","; the ")" of "(iii)" moved; a rule ran through each formula's middle).
+  - `docx_writer.google_line` now breaks these lines itself, using Calibri widths from the new
+    `answers/text_width.py`. Those widths were checked against the user's PDF: 0 to 1.8 % wide, never narrow.
+  - A small formula floats at a tab stop in its place, on the text's baseline and above the rule (it may sit up
+    to 4 pt higher). A formula too tall or too wide gets its own line, and the "." or "," after it goes with it.
+  - Each laid-out line is its own paragraph, and only the last keeps with the next, so no keep chains leave big
+    gaps at a page's foot.
+  - `display_slot`: a whole-line formula's baseline sits 0.3 pt above a rule, so the rule passes between a
+    fraction's bar and its denominator.
+  - `split_at_relations`: a formula wider than the line is cut at its top-level = ⇒ ≤ … onto more lines.
+  - A marker ("Ans.", "1.") before a tall formula prints level with it.
+  - `_float` adds the paragraph's space before, because Google measures a float from the top of that space.
+    Without it, a formula printed one line too high after a blank rule.
+  - Hindi and Sanskrit lines keep the old route (`print_mixed_line`, since their widths are not measured), now
+    without keep chains.
+- **Accents.** Google drew → ^ ¯ beside the letter (k̂, x̄, a⃗) and over the space after it. These letters are now
+  small formula pictures (`picture_maths`, `_MARKED_LETTER`).
+- **Fonts.** Google text keeps Calibri. Only characters Google's Calibri lacks (− ≠ ∠ Greek …) go in Cambria
+  Math, so nothing falls back to Arial or a Japanese font (`google_text`, also used for maths written as text).
+- **Markup** (`model.py`):
+  - The part label "(iii)" stays text.
+  - `(4 − x)^{1/3}` stays a superscript.
+  - `d^2y` was read as d to the power "2y". The cause: "[+-−]" in a regex is a range holding every letter.
+  - An interval keeps its "]" (`_MATH` ends at the last "]]").
+  - Invisible maths characters (U+2061…) printed as a box; they are removed.
+  - "dx" / "dy" count as maths, so `d^2y/dx^2` is one formula.
+  - `\mathbb{R}` prints as ℝ, and mathtext gets `\ge` `\le` `\iff` … through `_ALIASES`.
+- **Tables:** each column is at least as wide as its longest word ("Total" had broken as "Tota/l").
+- **"— OR —"** keeps with the line after it.
+- **Gap after a long answer:** an Ans block of 2+ ruled lines has a blank rule before the working (as space before;
+  not before a table).
+
+Checked by eye in the Google PDF (scratchpad `cisce/make_copy.py`, 3 pages):
+- inline fractions stay in their sentences, on the line;
+- the determinant and matrix products print as grids, and the long one is cut at "=";
+- "Total" fits;
+- vectors and hats sit over their letters;
+- ℝ prints.
+
+Limits:
+- Formula pictures use mathtext's serif maths font beside Calibri text.
+- A fraction inside a line sits up to about 3 pt above the text's baseline, so that the rule never crosses it.
+- Word is not on this Mac, so the Word copy's grids were checked only in the XML.
+
+Tests: `test_answer_model.py` +1, `test_answer_docx.py` +6 and 2 changed (the Google layout; the gap after a
+2-line answer), `test_typeset_notes.py` 1 changed. Full suite 789 passed, 21 skipped (it was 782 / 21).
+
+Gates:
+- `data_guard` snapshot `_build/after_answer_cisce_20261214.json`, compared with `after_install_20261212_2.json`:
+  nothing lost, no original touched. Changed: `note_studio.db` and the sheet token.
+- Drift `--project .`: the known STOP (the originals are not on this Mac). Changed 0 in all four engines;
+  `git status engines/` is clean.
+
+Release: `whats_new` tour "2026-12-14-answer-copy-maths" (matrices and long formulas; maths on the line), the /new
+page guide names grids, = line breaks and vector arrows, and `test_answer_copy` checks the tour order. Full suite
+again 789 passed, 21 skipped.
+
+**Mac 2026.12.14.1 built (`--without upsc --zip`) and installed** (11:48). Log: `_build/build_macos_20261214_1.log`.
+- NoteCraft was not running. Database (SQLite backup, integrity ok) and categories copied to
+  `~/NoteStudio_backups/*-before-install-20261214-114710`.
+- The new app was moved in, quarantine cleared, and opened. It answered in about 1 s as 2026.12.14.1. Settings
+  says "Signed in as prashant.kumar15@pw.live", /new shows the new guide words, and the new tour was shown (and
+  closed with "Got it").
+- The installed runtime built the test copy: Word has 6 `m:m` grids and no raw LaTeX; the Google copy's XML is
+  the same as the project build that was checked by eye.
+- The replaced 2026.12.12.1 app was deleted. Only `/Applications/NoteCraft.app` remains.
+- `dist/NoteCraft_Mac_NoUPSC_2026.12.14.1.zip` (692 MB, SHA-256 b61d1469…bc2f) is kept for the team folder. Not
+  published: other Macs and Windows don't get 2026.12.14.1 until it is put there. Windows needs its own build on
+  the Windows PC; then "Try again" on the CISCE run remakes its copy from the saved answers, with no AI cost.
+- Gates `before_install_20261214_1` → `after_install_20261214_1`: nothing lost, no original touched; changed
+  `note_studio.db` and the sheet token. Drift: the known STOP (the originals are not on this Mac), changed 0.
+
+## Answer copy fixes in NoteCraft 2026.12.12.1 — 12 December 2026
+
+The user sent screenshots of solved answer copies: "there are some issue while generaating solved copy answer see
+them and fix the code". Then: "build and install", "and push it to github".
+
+What the screenshots showed, and what changed:
+- **Fraction bottoms cut off** (R_A, μ, 1/C₂, the lens formula). Word sets an exact line's baseline 80 % of the
+  way down, so a two-line (44 pt) line keeps 8.8 pt below it; a display fraction with subscripts reaches about
+  14 pt. `docx_writer.maths_extent` estimates how far each formula reaches (Cambria Math constants over
+  equation_kit's parse tree). Word lines with tall maths are now **at least** that many whole ruled lines
+  (`lineRule="atLeast"`), so Word grows a line instead of cutting it. Nested fractions get 3 lines. The Google
+  print copy sizes each formula picture's lines from the picture itself.
+- **Diagram tops cut off** (the Zener circuit's "R_S"). Exact picture slots of ceil(h/22)+1 lines cut large
+  pictures, and the 1.4× enlargement made it worse. Word slots are now at least ceil((h + 11 pt)/22) lines. The
+  Google copy is unchanged (floats). `figures.crop_pdf` renders WIDEN (25/1000) more of the page and moves a box
+  edge out only when ink runs through it and stops within that margin (`_widened`), so a cut label is kept whole
+  and the next question's text is not.
+- **Raw LaTeX** ("∴ K = \frac{…} \quad \left(\text{or } … \right)"). Only each `\frac` became maths.
+  `model.bare_latex` now makes the whole stretch of maths round any command one equation; `\text{or }` stays a
+  word, and part labels stay text. Plain maths in answer lines also reads `^(−1)` and bracketed fractions
+  (`1/(ωCR)`, `(a + b)/2`), never "(i)/(ii)".
+- **XeOF4 drawn with "Xe" twice; a meter bridge left as a box.** `figures` now has two drawing routes: SVG written by
+  the text model (kind "figure svg", the "notes" models, drawn with PyMuPDF) and the picture model. Structures,
+  circuits, graphs, geometry and ray diagrams try SVG first; biology, apparatus and the rest try the picture
+  model first. Each route has two tries, then the other route. The check also checks chemistry (each atom once,
+  the right shape), graphs and geometry. `PROMPT_VERSION` is now answer-figures-v2, so Try again redraws AI
+  diagrams.
+- **7 ICSE Class 10 Maths runs "Did not finish"** (Windows, 11:58–13:56). Their messages are on the Windows PC
+  and were not seen. Two likely causes are fixed:
+  - `ai.loads` / `latex_escapes`: a single backslash before a LaTeX command inside the JSON answer made it
+    unreadable (`\left`), or silently turned `\frac`, `\times`, `\right` into control characters.
+  - `answer._asked`: a batch whose answer is cut off or unreadable is asked again in halves, down to one question.
+    The answer prompt is unchanged, so the failed runs' saved batches are reused by Try again.
+  - Ask the user for a run page's message if one still stops.
+- Several screenshots ("Q.30 [3 Marks]") were made by 2026.12.9.x. 2026.12.10.1 had already removed the marks,
+  but it still cut fractions and diagrams.
+
+Tests: +11 (`test_answer_checks.py` +3, `test_answer_model.py` +2, `test_answer_docx.py` +1 and the at-least
+rules, `test_answer_figures.py` +5, the tour order in `test_answer_copy.py`). Full suite 782 passed, 21 skipped.
+Word is not on this Mac, so the Word layout was not checked by eye.
+
+**Mac 2026.12.12.1 built (`--without upsc --zip`) and installed** (19:08). Log: `_build/build_macos_20261212_1.log`.
+- NoteCraft was not running.
+- Database (SQLite backup) and categories were copied to `~/NoteStudio_backups/*-before-install-20261212-190620`.
+- The new app was swapped in by move, quarantine cleared, and opened. It answered in about 2 s as 2026.12.12.1.
+  Settings said "Signed in as prashant.kumar15@pw.live", and /new showed the new guide words.
+- The installed runtime made a Word copy: the nested fraction at least 1320, others 880, no raw LaTeX left. SVG
+  drawing and the JSON repair worked.
+- The replaced 2026.12.10.1 app was deleted.
+- `dist/NoteCraft_Mac_NoUPSC_2026.12.12.1.zip` (692 MB) was kept for the team folder. Not published: other Macs
+  and Windows don't get 2026.12.12.1 until it is put there. Windows needs its own build on the Windows PC.
+- Gates `before_install_20261212_1` → `after_install_20261212_2`:
+  - compare said STOP for `note_studio.db-wal` / `-shm` "gone". These are SQLite's temporary files: the
+    before-snapshot caught a WAL left from the old app's last session, which the new app merged into
+    `note_studio.db`.
+  - Checked: every table has the same row count as the backup, integrity is ok, and a full `.dump` differs only
+    in `update_checked` and `whats_new_state`. Nothing was lost.
+  - The sheets token was refreshed. Drift: the known STOP (the originals are not on this Mac), changed 0.
+
+## Solved answer notebooks in NoteCraft 2026.12.10.1 — 10 December 2026
+
+- Question numbers print centred in black. Per-question marks are omitted from the notebook and retained for the run checks. A blank ruled line separates answers and sub-parts. Hindi copies use numbers such as `1(i)`, start directly with the answer, and place the Devanagari headline on the rule.
+- Word uses native equations for fractions, limits and powers. The PDF export renders stacked maths on display lines. Supplied diagrams retain their framing, colours and labels. When an identified source diagram cannot be recovered, the run reports it and leaves a labelled box.
+- Built the matching macOS edition and installed it as `/Applications/NoteCraft.app`. The running app reported 2026.12.10.1, restored the saved Google sign-in and opened the answer-copy form. The installed runtime generated a Word file with an editable fraction and hidden marks.
+- The full NoteCraft suite passed with 771 passed and 21 skipped. Google Docs rendered and printed the synthetic English and Hindi notebooks, including the fractions, limit and framed diagram. Google Docs also imported the native Word equations. Microsoft Word was unavailable for a direct visual check.
+- The data check found no losses. The local database and saved Google Sheets token changed during the install and PDF checks. Original engine directories were absent for the drift comparison. The release has no engine copy changes relative to the GitHub branch.
+
+## GitHub update on Windows (answer copies, sheet rows 3 at a time, new PW kit); installer without UPSC, named as QBG One's; 2026.12.9.3 built and installed — 9 December 2026 (22:45)
+
+**What the user asked (Windows PC):**
+- "build and install".
+- Then: "tell the folder where i have to upload the exe".
+- Then: "never add upsc notes part in the installer but dont menstion that on the installer name make installer formate just like qbg one".
+
+**Merged:**
+- `main` fast-forwarded `e0c0a6f` → `origin/codex/macos-windows-compatibility` @ `5142028`, 3 commits:
+  - pw-app-kit 2026-12-04 in all four engines;
+  - Mac launcher reopen;
+  - 2026.12.9.2: answer copies, sheet rows 3 at a time, one note from several PDFs.
+- The 20 Nov Windows fixes stay uncommitted on top.
+  - Backup: `_build/github_update_20261209_local_backup/`.
+  - Stash entry "… (before GitHub update 2026-12-09)" kept.
+- Conflicts were `HANDOFF.md` (both kept) and `data_guard.py`: the Mac's new-kit reasons, plus the Windows wrapper/test reasons.
+
+**Fixed for the new kit (Windows-only files, all in `ENGINE_COPIES`):**
+- The new kit calls `_post(..., retry_network=...)` for big uploads and Mathpix.
+  - The 20 Nov timeout wrappers in `shortnotes/sheets_bridge/pw_openai.py` and `pw_books/src/ai_client.py` took 4 arguments, so those calls would raise TypeError.
+  - They now pass `*args, **kwargs` on.
+  - New tests: `test_the_timeout_wrapper_passes_the_kits_other_arguments_on` (PW Books contract) and `test_the_gpt_timeout_wrapper_passes_the_kits_other_arguments_on` (Short Notes). They fail on the old wrapper with exactly that TypeError.
+- The new kit sends all HTTP through `pw_access._http_post`, a pooled session.
+  - Tests that faked `requests.post` would have reached the real proxy.
+  - The local kit tests now fake `_http_post`.
+  - Engine suites ran with `PW_PROXY_BASE_URL=http://127.0.0.1:9`, so nothing could reach the proxy. Because of that, `test_app_name_matches_the_whitelisted_header` fails by design.
+
+**Installer: never UPSC, QBG One's names (the user's standing rule, added to `CLAUDE.md`):**
+- `build_installer.py` always adds `upsc` to `--without`.
+- `version.setup_name()` gives `NoteCraft_Setup` on Windows for every edition. The Mac keeps `NoteCraft_Mac[_NoUPSC…]`, so installed Macs still find their zips.
+- Output, as QBG One's "QBG One.exe" + `QBG_Studio_Setup_<v>.exe`/`.txt`:
+  - `NoteCraft.exe` (`OutputBaseFilename={#AppName}`);
+  - `NoteCraft_Setup_<v>.exe` and `.txt`.
+- `QUICK_START.txt` follows QBG One's layout: `NOTECRAFT <v> - TEAM UPDATE`, WHAT'S NEW (from `--notes`), GET STARTED. It names only what is included, never what is left out.
+- Tests updated: `test_noupsc.py` (names and builder run), `test_mac_updates.py` (Windows names). README updated.
+- **Old installs** (2026.11.30.3 and earlier No-UPSC builds) look for `NoteCraft_Setup_NoUPSC_NoPWBooks_<v>.exe`. They do not see the new name, so each needs one install by hand with `NoteCraft.exe`.
+
+**Test fix:** `test_audio_notes::test_a_zip_that_cannot_be_used_is_named_in_plain_words` got short `ids`.
+- Its ids were the ZIP bytes. pytest puts the id in `PYTEST_CURRENT_TEST`, and today's bytes passed Windows' 32,767-character limit.
+- That made 2 errors, and the next test (`test_automation`) failed to set up.
+
+**Tests:**
+- NoteCraft (`_build/github_update_20261209_tests_merged.*`): 776 passed, 1 failed, 9 skipped, 3 errors.
+  - The 1 failure is Mac-only `…keeps_nothing_old`, as always.
+  - The 3 errors are the id limit above. After the fix, audio + automation gave 46 passed.
+  - Name tests rerun after the change: all pass except that Mac-only one.
+- Engines, offline, GitHub as-is → merged:
+  - Short Notes 9 → 4 failed: the 3 known since 20 Nov, plus the address test above.
+  - PW Books 29 → 5: the same 5 Google-refresh tests as on 20 Nov.
+  - notes_qc 219 passed.
+
+**Build** (`--without pw_books --keep-package --notes "…"`; UPSC added by the builder; log `_build/github_update_20261209_build.log`):
+- `dist/team/2026.12.9.3-noupsc-nopwbooks/`: `NoteCraft.exe` and `NoteCraft_Setup_2026.12.9.3.exe` (same file, 195,383,430 bytes, SHA-256 `f6f1b77eab1f2718c3c49a1778c888d27ff009acf31f8db33961281c61284b31`), plus `NoteCraft_Setup_2026.12.9.3.txt` (5 lines), `QUICK_START.txt` and `SHA256.txt`.
+- All builder checks passed: team key and QBG One's registration; imports 54 + 50; clean package; `--check` with 13 pages; QC mock run.
+- Engines packaged: shortnotes and notes_qc. The 2026.11.30.3 build was pruned (keep 1).
+
+**Install** (`_build/install_update_20261209.py`):
+1. Backup of 36 runs and 253 files. Idle and integrity confirmed.
+2. Launcher 14360 (2026.11.30.3) closed through its own Quit (WM_CLOSE).
+3. Silent installer 22:40:06–22:41:53, exit 0, no restart.
+4. Started `NoteCraft.exe`: launcher 22136, :3100, 2026.12.9.3.
+5. Checks:
+   - 357/357 app files identical to staging; 10 pages 200;
+   - `/new` offers Solved answer copy, "Make one note from all these PDFs" and CSIR NET;
+   - the Smart Queue says "up to 3 at the same time"; automation makes 3 rows at the same time;
+   - signed in with no new sign-in;
+   - Settings → System says "put NoteCraft_Setup_<version>.exe (and its .txt notes)"; no page shows NoUPSC.
+6. History: tables identical; only `update_checked` and `whats_new_state` changed.
+   - One saved file changed by design: `categories/foundation/category.json` got `answer_copy` (the release offers answer copies in Foundation). Its `.bak` equals the old file.
+   - The install script's strict file check stopped on it; the record (`history_verification.json`) was written naming it.
+- The install folder still holds `engines/upsc` and `engines/pw_books` from an older full install. Updates never delete. The drift gate reads that PW Books copy.
+
+**Gates:**
+- compare `before_github_update_20261209` → `after_install_20261209`: nothing lost, no original touched.
+  - Changed: `note_studio.db`, the protected sheet token, `categories/foundation/category.json`.
+  - New: its `.bak`.
+- Drift passes (approved reference): merged tree, and installed copy 81/81.
+
+**Not done (needs the user):**
+- Upload `NoteCraft_Setup_2026.12.9.3.exe` and `.txt` to the team folder `1vQXzi3kWd-k_LnVcvF-Izeq2tKEND0zO` by hand. The connected Google account cannot see it.
+- Commit/push.
+- The Mac zip name still carries `_NoUPSC`.
+
+## Answer copy: logo + watermark, text on the lines, full-size fractions, bigger diagrams — 9 December 2026
+
+The user, with a Word screenshot of run 29's Q.2: "header paper code water mark / logo / fractions / equations
+correction / diagram enlarge", and "letters sit in the middle between the lines" ("etter bich line me a rhe h").
+All of it is in `answers/docx_writer.py` and `engines/answers.py`. The engine copies are unchanged.
+
+**Mac 2026.12.9.2 built (`--without upsc`) and installed** (21:45). The user: "build and install the mac app and
+push". It carries this and everything since 2026.12.9.1: Word + PDF downloads, run 29's fixes and the type
+card / form fix. Log: `_build/build_macos_20261209_2.log`.
+- No run was active. Sheet: "Nothing is running". Run 11's one item still marked running is left over from that
+  run, which failed on 25 Nov.
+- Database (SQLite backup) and categories copied to `~/NoteStudio_backups/*-before-install-20261209-214521`.
+- Quit by AppleScript (closed after 1 s), swapped by move, quarantine cleared, opened. It answered in 4 s as
+  2026.12.9.2 (Mac app).
+- Settings says "Signed in as prashant.kumar15@pw.live". Foundation offers the answer copy, the /new guide names
+  the watermark, and run 29 shows Try again.
+- The replaced 2026.12.9.1 app was deleted; `dist/` is empty.
+- Gates `before_install_20261209_2` → `after_install_20261209_2`: nothing lost, no original touched; only
+  `note_studio.db` changed. Drift: the known STOP, 0 changed.
+- Committed and pushed with this entry. Not published to the team folder: other Macs and Windows don't get
+  2026.12.9.2 until the zip is put there.
+
+- **Header:** it already carried the paper code ("CBSE Class 10 · Maths · Code No. 430/1/1") and stays as it is.
+  It gains the official PW corner logo and a faded PW watermark, both from `render.pw_logos()` (the NEET/JEE notes'
+  logos: shortnotes `center-logo.png`, faded to 0.1 by `pdf_branding`). The watermark is 124 mm, centred,
+  `behindDoc`, and drawn over the ruled sheet (relativeHeight 1 over 0). The Settings logo switch turns both off.
+- **Text on the lines:** Word sets the baseline 4.4 pt above the bottom of each 22 pt line. The ruled sheet
+  (`ruled_png(lift)`, cached) is now drawn higher, so each rule falls under the writing: 3.4 pt for Word, 8.5 pt
+  for the Google print.
+- **Maths ("equations correction"):**
+  - `prepare_latex`: `\text{Mode}`, `\mathrm`, `\operatorname`… and words like cm, HCF, Area are held out of
+    the kit (it wrote them as slanted single letters) and put back upright (`m:sty p`, `b` on bold lines).
+    `^\circ` becomes °. LaTeX spaces are dropped (the kit made each one a run, doubling Word's own spacing).
+  - `finish_math`: function names (sin, log) are upright. A final-answer line's maths is bold.
+  - A line that is one formula becomes a display equation (`m:oMathPara`), so its fractions are full size: centred
+    for an equation line, left for the final answer.
+- **Diagrams enlarged:** `trimmed_picture` cuts away empty margins and a drawn frame (numpy). It does nothing if
+  the crop keeps over 90 %. Pictures are then sized ×1.4 (`ENLARGE`), between 6 and 15 cm wide and at most 12 cm
+  tall. Run 29's figure prints at 12.6 × 3.9 cm.
+- **The PDF has its own layout** (`build(..., printer="google")`), made in `run/print_copy/` and removed after
+  printing. Google Docs import, as measured on 9 Dec 2026 (scratch probes):
+  - Google prints an exact line height 1.73 % taller, so the band is 433 twips, not 440. `space_before` is not
+    scaled and stays in 440s.
+  - Each table row border adds 0.75 pt, so each row loses 15 twips (30 for the first).
+  - A line of Cambria Math alone prints lower, so a zero-width Calibri character leads it.
+  - Google makes a line taller for an inline picture or one of its own equations. It prints fractions small and
+    words slanted, and ignores `m:sty`, bold and colour.
+  - So inline maths is Unicode text (Cambria Math, a/b for fractions).
+  - A whole-line formula is a matplotlib mathtext picture (`typeset/formulas.render`, navy, `\mathbf` when bold).
+    It floats (`wp:anchor`, wrapNone) over empty lines of the same height. Diagrams float the same way.
+    `for_mathtext` maps what mathtext lacks (`\implies`, `\cosec`, `\boxed`…).
+  - Measured on run 29's 19 pages: every line sits 2.0–2.2 pt above its rule (largest 3.1). Logo, watermark,
+    stacked full-size fractions, upright words and the enlarged diagram all show.
+- **Engine:** "Making the PDF: Google prints the answer copy". The check says "…: N pages, printed by Google
+  Docs." `_pdf` makes the `print_copy` folder itself. A writer without `PRINTERS` (an older stand-in) gives Google
+  the Word file.
+- **Limits:**
+  - Inline fractions in the PDF read a/b; whole-line formulas are stacked.
+  - The Word file's look cannot be checked on this Mac (no Word, LibreOffice or Pages). It is checked by its XML in
+    the tests and by the Google print of the same content.
+  - Run 29's Q11 has an "Ans" line with raw LaTeX (`\frac{16}{5} \text{ (or } 3.2\text{)}`) and no maths tags.
+    That is a content fault in the saved answer, not fixed here.
+- **Tour and guide:** new tour `2026-12-09-answer-copy-print` ("Answer copies: logo, lines and diagrams", 2 steps,
+  /new). The /new guide's answer copy step names the logo, watermark, lines, fractions and diagrams.
+- **Tests:**
+  - `test_answer_docx`: 30 (+5): logo and watermark, lifted rules, trimmed picture, upright words / display
+    equations / bold final, and the Google copy (band 433, no `m:oMath`, floating formula and diagram, Calibri
+    lead, table borders, lifted sheet).
+  - `test_answer_copy`: the stand-in writer has `PRINTERS`; the print copy is made in `print_copy` and removed.
+    The new tour comes first.
+  - Full suite 753 passed, 19 skipped.
+- **Gates:**
+  - `data_guard` snapshot `_build/after_answer_print_20261209.json`, compared with `after_answer_pdf_20261209.json`:
+    nothing lost, no original touched. Changed: `note_studio.db` and the sheet token (the app running).
+  - Drift `--project .`: the known STOP. The originals are not on this Mac, so every copied file counts as
+    "added". Changed 0 in all four engines; `git status engines/` is clean.
+
+## Answer copy: Word + PDF downloads, run 29's "needs attention" fixed — 9 December 2026
+
+The user, with a screenshot of run 29 (CBSE Class 10 Maths 430/1/1, ₹19.60, "Needs attention"): "resolve it and
+give me two download option 1 doc file then 2 pdf".
+- **Why it needed attention:** the upload was a *solutions* file. It has "Question 1 [1 Mark]", the explanation and
+  an ANSWER box, but no question text and no options. The paper reader was right ("No options were read for Q1–10").
+- **A worse fault behind it:** with no options known, PW AI still wrote "Why not (a), (c), (d): 9 is a common factor…,
+  6 and 36…" for every MCQ. Those option values were invented, which breaks "follow exactly".
+  - `answer._parts` now tells PW AI, for the MCQs without options, to give the key's letter and text and no "Why not"
+    bullet. It goes in the batch's own text, not the system text, so saved answers stay reusable.
+  - `checks.tidy(copy, paper)` takes out a "Why not" bullet from an option question whose options the paper does not
+    show (Main and OR parts separately), with a plain note. This repairs saved answers at no cost.
+  - `paper._options_check`: when no question in the file has text (`paper.without_text`: "Question 1", "Q.2",
+    "प्रश्न 4"…), missing options are **advice**: "The file gives the solutions but not the questions… Add the
+    question paper as well to have them checked". A real paper with unread options is still **attention**.
+  - `checks._mcq`: options unknown → advice ("could not be checked against the paper"), not a false "ok".
+- **"△ADB sim △ABC":** the engine copy's equation_kit writes ~90 LaTeX symbols as words (`\sim`, `\simeq`, `\ncong`,
+  `\square`, `\odot`, `\dots`, `\hbar`, `\ell`, floor/ceiling, `\wedge`, `\vee`, `\ll`, `\gg`, `\leqslant`, `\nmid`,
+  `\dagger`…). `docx_writer.kit_symbols` turns them, and `\not=`/`\not\in`…, into the symbols before `build_omath`.
+  Function names (sin, log, gcd) stay words. The engine copy is unchanged.
+- **PDF:** new `note_studio/answer_pdf.py`. The Mac has no Word or LibreOffice, so the signed-in Google account
+  prints it. The .docx is uploaded as a temporary Google Doc and exported as a PDF (the B.Sc. PDFs' export: retried,
+  a cut-short PDF refused). The temporary Doc is always deleted. A trial on run 29's copy: 21 of 21 pages; ruled page,
+  header, footer, equations and tab layout intact; about 6 s.
+  - `engines/answers.make(pdf_maker=…)` adds the PDF after the Word file, with a "PDF file" check. A failed PDF (or no
+    sign-in) leaves the Word file and says "press Try again to make the PDF (no AI cost)".
+  - `answer_service.make_pdf` is the hook that tests replace.
+- **Run page:** answer copies have two downloads, Word then PDF. `quality_report.json` stays in the run folder but
+  is no longer listed (older runs' report item is hidden too). The checks that need a look are listed under the
+  yellow note, and "All checks (n)" is folded below (`answer_service.checks_of`). The message now says "Some checks
+  need a look: they are listed on this page." The note says "download it above" (the files are above it).
+- **Replay of run 29** with the fixes, offline from its saved work (scratch copy of the home; PW AI calls made
+  impossible): ₹0.00, verdict **passed**. "Why not" lines are out of Q1–10, Q.32 reads "△ADB ∼ △ABC", and only
+  advice remains (no max marks, solutions-only, length, tidied). Its PDF through Google: 21 pages. So Try again
+  on run 29 in the app costs nothing.
+- Guide (/new), the form's words and the answer copy tour now say "the Word file and its PDF; the run page lists
+  what the checks found".
+- **Tests:** `test_answer_pdf.py` (2, fake Google: printed, retried on 429 and on a cut-short PDF, temp Doc deleted
+  even on failure); `test_answer_checks` +3; `test_answer_paper` +1; `test_answer_docx` +1; `test_answer_copy` +1
+  (PDF after Word, failure words) and updated (two downloads, report read from the run folder, stand-in tidy takes
+  the paper). Full suite 748 passed, 19 skipped.
+
+## Fix: the note type card and the Make notes form disagreed — 9 December 2026
+
+The user, on 2026.12.9.1 (screenshot): in Foundation, "Solved answer copy (Word)" was ticked, but the page still showed
+the hand-drawn form ("Lecture PDFs", "What you will get: Concise hand-drawn notes"). Their Word paper went in as a
+lecture file, and the answer copy was refused: "Add the question paper (PDF or Word)." The refusal re-showed the right
+form, so the second try worked.
+- **Cause:** the note type cards are radio buttons that only changed their look. The form under them is made by the
+  server for one type (the first, unless `?type=`). It never mattered while Foundation had one type, but every
+  category with several types had it.
+- **Fix:** `new.html` puts `data-chosen="<type>"` on the form (not on the audio page). In `app.js`, picking another
+  type card opens `/new?category=…&type=…`, as category cards already do. On load and on `pageshow`, the ticked card
+  is set back to the form's type, because Chrome can restore an old tick after a reload or Back.
+- **Tests:** `tests/test_make_form_frontend.py` (2). One runs `app.js` in Node against `tests/make_form_driver.js`, a
+  DOM double; it fails on the script without the fix. One checks the form's `data-chosen`. Full suite 740 passed, 19
+  skipped.
+- Not built or installed yet: the installed 2026.12.9.1 still has the bug. Until the next build, open the answer copy
+  with `/new?category=foundation&type=answer_copy`.
+
+## Sheet automation: 3 rows at a time — 9 December 2026
+
+The user: "speed the notes generation process by generating 3 note at a time also on the sheet". (Google Docs from a
+sheet already made 3 at a time: `gdoc_service.PARALLEL`.)
+- **`note_studio/automation_parallel.py`**, installed in `app._prepare` after `automation_languages`. It wraps the
+  engine copy's `sheets_bridge.runner.Runner` from outside: the copy is not changed. Its loop still takes each row's
+  result in sheet order (claims, sheet writes, progress, cost cap and budget stop as before). While it waits for one
+  row, the next rows are made in worker threads, up to `rows_at_once()` in all. That is the Smart Queue's Notes number
+  (`job_queue.at_once("notes")`, 3 by default, 1–5); 1 is the original one-by-one run.
+  - Google Sheets/Drive calls take turns (one lock around the client).
+  - Each row runs in a copied context, so its PW task and cost stay its own.
+  - Dry runs stay one by one.
+  - **Catalog tabs** (exam/batch/subject/chapter): rows take turns for everything except PW AI making the notes.
+    Planning, the claim and the download happen in sheet order, and filing as the notes are ready. So files get the
+    names a one-by-one run gives ("(2)" for the later row) and each folder is made once. A PDF on several rows is made
+    once: a row whose PDF another row is making waits for it, then copies its notes or records the same failure. The
+    file name is held for the row while its notes are made.
+  - Log lines of a row made ahead show its own "[n/total row r]".
+- **Stop / cost cap / PW budget:** rows not started stay untouched and ready. Rows already being made (up to 2 more)
+  finish and are written to the sheet. The summary counts them as they ended, and the log names them. The cost cap
+  can therefore be passed by up to 2 rows' cost instead of 1. Rows that fail on the budget are tried again by the next
+  run, like every "failed" row. The engine's own `test_sheets_bridge.py` shows exactly these 4 differences when run
+  with the hook (stop, cost cap, Ctrl-C, budget); its other tests pass unchanged.
+- **Words:** the stop button says "Stop after the rows being made" (/automation live card) and "Stop after these
+  rows" (run card), with "They finish and are filed; rows not started stay ready". The Smart Queue page and Sheets lane
+  say "each making up to N rows at the same time". The /automation and /queue page guides are updated. New tour
+  `2026-12-09-sheet-rows-at-once`.
+- **Tests:** `tests/test_automation_parallel.py` (9): 3 at once in sheet order with each row's own cost; 1 = one by
+  one; Stop; dry run; catalog names and folders; one PDF on two batches made once while both are in flight; a failing
+  shared PDF not paid twice; the setting; and the engine copy's own `test_catalog_sheet.py` run unchanged with the hook
+  at 3 (subprocess). `test_automation` (stop text) and `test_answer_copy` (looks its tour up by id) updated. Full
+  suite 738 passed, 19 skipped.
+- **Guard:** `after_answer_copy_20261209` → `after_sheet_rows_20261209`: nothing lost, no original touched. The
+  database changed and run 26 (a hand-drawn note made in the installed app) is new. Drift: the known STOP; 0 changed,
+  `git status engines` clean.
+- **Mac 2026.12.9.1 built (`--without upsc`) and installed** (12:38). It carries this, the answer copy below, "one
+  note from several PDFs" and the Dock-click launcher change in `packaging/macos_launcher.swift` (another session's
+  work: committed on its own as `a299e2d` and pushed, with the owner's approval; no build of its own).
+  - No run was active. Database and categories copied to `~/NoteStudio_backups/*-before-install-20261209-123809`.
+  - Quit by AppleScript, swapped by move, quarantine cleared, opened. It answered in 3 s and serves 2026.12.9.1 (noupsc).
+  - Checks: /new?category=foundation offers "Solved answer copy (Word)" (the first start added `answer_copy` to the
+    Foundation pack, with `category.json.bak`); the Smart Queue page and /automation show the 3-rows wording.
+    Settings says "Signed in as prashant.kumar15@pw.live", and no sign-in was asked.
+  - The replaced 2026.11.30.2 app was deleted; `dist/` is empty.
+  - Gates `before_install_20261209_1` → `after_install_20261209_1`: nothing lost, no original touched. Changed: the
+    database, the Foundation `category.json` (+ `.bak`) and the saved Google token (refreshed on start). Drift: the
+    known STOP, 0 changed.
+  - Not committed, not published to the team folder (Windows/team users don't get it until it is).
+
+## Foundation: "Solved answer copy (Word)" — 9 December 2026
+
+The user: operators upload their question paper (and answers, if they have them) and get a Word answer copy "exactly"
+in the format of `CBSE_Class10_Science_31-1-1_Answer_Copy (2).docx`, but better (that file has errors). The user's
+decisions (9 Dec): PDF or Word uploads; follow an uploaded key **exactly**; **all subjects**; diagrams **from the file
+when it has them, else drawn by PW AI**; build the whole phase with several agents.
+- **Spec:** `note_studio/answers/SPEC.md` (the reference's exact format, its faults, the "better" checklist). The
+  reference is `tests/data/answer_copy/reference.docx`; its ruled page and PW logo are in `note_studio/answers/assets/`.
+- **Contract:** `note_studio/answers/model.py`: PAPER, KEY, REF, COPY (blocks: subhead, bullet, step, equation,
+  final, text, table, figure, or), FIGURE(_RESULT), and the inline markup (`**bold**`, `H_2O`, `SO_4^{2-}`,
+  `[[MATH_INLINE: …]]`), with `runs()`, which the Word writer and the checks share.
+- **Steps** (each its own module; each saves its work in the run folder, so Try again pays only for what is left):
+  `sources` (PDF/.docx → text, pictures, AI parts; .doc, ZIP and locked files refused in plain words) → `paper`
+  (stage "paper": questions, marks, OR, "any four", figures; the key's answers copied as written) → `answer` (stage
+  "notes": batches of ≤10 questions/40 marks, 3 at a time; board style: Ans = final answer only, Main/OR both,
+  labels, Given/Formula/Substitution/final, length by marks, NCERT terms; the key's answers printed exactly, PW AI's
+  doubts only in the report) → `checks` (tidy; local: coverage, MCQ letter vs option, key agreement, length, plain
+  formulas, `chem.balance` on every reaction, diagrams where asked; stage "qc": PW AI re-solves the short and
+  numerical answers; a correction is applied only where the key is silent) → `figures` (cut from the uploaded PDF
+  page/Word picture; else PW AI line art + a label/physics check, 2 tries; else a labelled box; maps are always
+  boxes) → `docx_writer` (A4, the reference's margins, ruled page and logo anchors, "– n –" footer, Calibri,
+  black/navy #1F3A93, every line exact 22 pt, real sub/superscripts, native Word equations, numbered captions,
+  tables, Devanagari font; the spec's fixes: TAB-aligned hanging indents, 44 pt before each question instead of
+  blank lines, no thumbnail, real metadata).
+- **App:** type `answer_copy` (engine `answers`, in process; models gemini-3.7-flash only for paper/notes/qc,
+  gemini-3.1-flash-image → 2.5 for figures; new stage "paper" in Settings → AI models). Foundation offers it
+  (`categories.BUILTIN`; `_offer_new_types` adds it to the installed pack with a .bak on the next start, and now
+  respects `offer_<type>: false`); Settings → Categories switch (`set_answer_copy`, POST
+  `/settings/categories/{id}/answer_copy`). New notes: two drop zones (paper; optional key/marking scheme/solutions),
+  answer language (Same as the paper / English / Hindi / Sanskrit), diagrams choice, title, logo. Run page: the
+  .docx and the quality report. `answer_service` (submit/execute/retry/reuse). Tour `2026-12-09-answer-copy`; /new
+  page guide.
+- **Tests:** +206 (`test_answer_model` 13, `test_answer_docx` 24, `test_answer_paper` 41, `test_answer_checks` 64,
+  `test_answer_figures` 33, `test_answer_copy` 31 incl. an end-to-end Smart Queue run with the real modules and a fake
+  PW AI); `test_note_types`, `test_pages`, `test_pw_books_engine` updated. Full suite 729 passed, 19 skipped.
+- **Guard:** snapshot `before_answer_copy_20261209` → `after_answer_copy_20261209`: nothing lost, no original touched,
+  only the database changed (the installed app). An agent's one-off script had seeded the real Foundation pack
+  (answer_copy added, .bak written) at 10:22; restored byte for byte from its .bak and the .bak removed. Drift: the
+  known STOP (originals not on this Mac); `git status engines` clean.
+- **Known limits:** Word papers whose maths is MathType (WMF pictures) read poorly; a PDF of them reads better. Mac
+  Quick Look/Pages ignore the tab stops and Word equations (Word shows them right). "Ans.", "Q." and "— OR —" stay
+  English in Hindi copies. No paid run yet: the first real papers need the user's go.
+- Installed on the Mac in 2026.12.9.1 (see the entry above); not published.
+
+## New notes: "Make one note from all these PDFs" — 9 December 2026
+
+The user: "make one check box which make user flexible to generate one single short notes from the multiple notes,
+like … a single note from the 6 pdf".
+- **Form** (`templates/new.html`, `static/app.js`): for every note type that takes PDFs (Concise hand-drawn, B.Sc.
+  typeset, PW Books), a checkbox under the drop area, and an optional "Name of the one note". Ticked, the file list
+  shows the join order (as audio notes do) and the drop area also takes a ZIP.
+- **`make_service.submit_combined`**: ZIPs opened (`audio_service.unpack`), PDFs only, at most 20, the same file twice
+  refused, joined in the order of their names (`audio.chapter.lecture_order`, Lecture 2 before 10) by
+  `audio.chapter.merge` (a bookmark per PDF, 1,000-page cap), joined size ≤ the type's MB limit. One queue item whose
+  upload is the joined PDF named after the note (default "Lecture 1 and 5 more"); `payload["joined_from"]` lists the
+  PDFs and the run's first step names them. One ticked PDF is an ordinary note. Engines get one ordinary PDF: no
+  engine change. `submit` (box off) is unchanged except that a ZIP now gets "Tick Make one note … to use a ZIP".
+- Tour `2026-12-09-one-note-from-pdfs`; the /new page guide says how.
+- Tests: `tests/test_make_notes.py` +10 (form, order and bookmarks, default name, ZIP, one PDF, plain-word refusals,
+  added once, a real fake-model run). Full suite 523 passed, 19 skipped. Guard: compare `final_bscn_resume_20261207` → `after_one_note_20261209`:
+  nothing lost, no original touched (new: runs 22-25 made in the installed app); drift: engine copies match.
+- Not built or installed: the installed NoteCraft gets it with the next build.
+
+## BSc Nursing notes with editable equations — 7 December 2026
+
+- Notes Testing → Bsc Nursing Notes had 878 source rows, with 853 Doc and PDF pairs already linked in P and M. The 25 pending rows matched the saved source list before the run.
+- `gdoc_make.read_source` now reads the affected tab's Word export and checks the source revision when Google provides it. `gdoc_source` carries equations through paragraphs, boxes and tables with editable subscript and superscript ranges. Fractions and roots stay on one line. The writer keeps these ranges alongside existing inline math.
+- Read all 25 live sources. Kept eight pictures. Omitted 12 confirmed empty image placeholders in row 376 and the divider in row 691. The omissions appear in the source reports.
+- All 25 Docs passed the text, picture and branding checks, with ₹26.68 in model charges. Live readback verified the character offsets of the subscripts and superscripts on rows 340 and 347.
+- Adjusted page breaks or spacing on rows 334, 340, 345 and 347. Visual checks of the fresh PDFs confirmed the complete charts, table row and list stayed together. Rows 343, 347 and 817 retain their flagged source text. The spacing flagged on row 840 was present in the actual PDF.
+- The full suite passed 513 tests with 19 skipped. Engine copies matched the Git baseline. The data guard found no lost data. The app database and refreshed sign-in cache changed during preflight.
+- The owner approved running these 25 with NoteCraft's usual formatting and quality checks. The run and receipts are under `_build/bscn_20261207`, outside Git.
+- Linked all 25 new Docs in P and their 25 PDFs in M (88 pages). The final sheet read confirmed all 878 pairs, matched each new PDF to its Doc, and verified the original 853 pairs against the baseline. Final data guard passed. The PDF ledger and run log updated during export.
+
+## GitHub update on Windows (3 notes at once, faster audio, saved sign-in kept); 2026.11.30.3 built and installed — 30 November 2026 (14:50)
+
+**What the user asked (Windows PC):** "build and install by updating code from the github".
+
+**Merged:**
+- Local `main` fast-forwarded from `2b46873` to `origin/codex/macos-windows-compatibility` @ `e0c0a6f` (5 commits).
+- The 20 November Windows fixes stay uncommitted on top.
+  - Backup: `_build/github_update_20261130_local_backup/` (git patch + the two untracked files).
+  - A new stash entry "local uncommitted fixes 2026-11-20 (before GitHub update 2026-11-30)" is kept beside the older one.
+- Only `HANDOFF.md` conflicted (both sides kept). `signin.py`, `guides.py`, `whats_new.py` and `build_installer.py`
+  merged by themselves.
+- The branch changed no file under `engines/` or `NoteStudio_Kit/`, and no `requirements*.txt`.
+
+**Drift reference kept safe:** the Mac's new rule makes `build_installer.py` keep 1 build. That prunes
+`_build/2026.10.26.1-hv0lxkzl`, whose `verification.json` is the approved PW Books drift reference. It was copied first
+to `_build/drift_reference/2026.10.26.1-hv0lxkzl-verification.json`. `_build/github_update_20261130_drift_gate.py`
+reads it there; use that gate from now on.
+
+**Tests** (`_build/github_update_20261130_tests_merged.*`): NoteCraft **534 passed, 2 failed, 9 skipped**.
+- `test_mac_updates::test_a_mac_build_removes_the_earlier_builds_and_keeps_nothing_old`: fails on Windows only.
+  `sorted(dist.iterdir())` sorts WindowsPath without case, so `kept-…` comes before `NoteCraft…`. The Mac builder is
+  Mac-only and the right files are removed. Left as on GitHub.
+- `test_make_notes::test_without_sign_in_the_run_says_what_to_do_and_the_queue_holds`: failed once under full-suite
+  load. The first item took over `STAGGER = 5` s to fail, so a second item started.
+  - It passed alone, and 3 times in a row with `test_queue.py` and `test_signin_restore.py` (34/34 each).
+  - In use, at worst a second queued item also stops for the sign-in, at no cost.
+- Engine suites not rerun: no engine file changed.
+
+**Build** (`--without upsc --without pw_books --keep-package`, default `--keep 1`, no publish; log
+`_build/github_update_20261130_build.log`):
+- `dist/team/2026.11.30.3-noupsc-nopwbooks/NoteCraft_Setup_NoUPSC_NoPWBooks_2026.11.30.3.exe`, 195,196,332 bytes.
+- SHA-256 `d0f083714dec4ecdc2b1cbc8088a9f6acf18a0496b9904154d24c03125b51f89`.
+- All builder checks passed: team key and QBG One's registration built in; imports 50 + 48; clean package;
+  `--check` with 13 pages; QC mock run.
+- As the rule says, the builder removed every older build: 9 folders in `dist/team` (2026.10.23.1 … 2026.11.27.3) and 15
+  old `_build/<version>-…` staging records.
+
+**Install** (`_build/install_update_20261130.py`, data only, no app copy):
+1. Backup of 36 runs and 253 files; idle and integrity confirmed. NoteCraft was not running, so nothing was closed.
+2. Silent installer 14:46:14–14:47:44, exit 0, no restart.
+3. Started `NoteCraft.exe`: launcher 14360, :3100, version 2026.11.30.3.
+4. Checks:
+   - 339/339 app files identical to staging;
+   - 10 pages 200; the Smart Queue says "up to 3 at the same time";
+   - `/audio` takes `.zip`; CSIR NET offered on `/new`;
+   - the sign-in card says "Signed in as …" with no new sign-in;
+   - history tables identical; only `update_checked` and `whats_new_state` changed.
+- The installed folder still holds `engines/upsc` (170 files) and `engines/pw_books` (81) from an older full install.
+  The No-UPSC installer leaves them, and the drift gate reads that PW Books copy.
+
+**Gates:**
+- compare `before_github_update_20261130` → `after_install_20261130`: nothing lost, no original touched.
+  - Changed: `note_studio.db` and the protected sheet token `89bee3….protected.json` (refreshed by the app at start).
+- Drift passes with the approved reference: merged tree, and installed copy 81/81.
+
+**Not done (needs the user):**
+- Commit/push.
+- Uploading the installer to the team folder.
+
+## The saved Google sign-in is kept: no more "Sign in" again and again — 30 November 2026
+
+The user: "this app ask again and again for sign in fix this it was not saving the sign in tokken".
+- **The token was saved:** `~/.note_studio/sheets/tokens/<sha>.json`, encrypted with a key in the login Keychain
+  (`live.pw.NoteCraft`). After the 14:07 install the app restored it by itself.
+- **Causes, in the copied `sheets_bridge.auth_session.AutomationAuth._restore_once` (engine copy, not edited):**
+  - It restores once per process and sets `_restored = True` before the slow work (token refresh plus the PW
+    allowlist, about 1.2 s).
+  - So for the first seconds after NoteCraft opens, `account()` is None. A run started then fails with "Sign in with
+    Google in Settings" and holds the queue, and the Settings page shows "signed out".
+  - A restore that failed (no Wi-Fi yet after sleep, a network hiccup) was never tried again in that process.
+  - Closing NoteCraft's window quits it: `studio.log` shows at least 4 starts before run 19 (30 Nov 13:37), which
+    failed so.
+  - Shown on the real sign-in with `scratchpad/signin_race.py`: the old way gave no account right after the start;
+    the fixed way gave the account after 1.2 s.
+- **Fix, in `note_studio/signin.py`:**
+  - `warm()` runs the restore in a thread NoteCraft tracks (`_restore`).
+  - `_ready_account()` / `ready_account()` wait up to `RESTORE_WAIT = 30` s for a restore under way. While a saved
+    token exists, they try a failed restore again every `RETRY_GAP = 10` s, by clearing `_restored`.
+  - Never after an explicit sign-out, during a sign-in, or when no token file exists (then they answer at once).
+  - Used by `google_token`, `proxy_token_provider`, `ensure_proxy` and `gdoc_service.account`.
+  - `snapshot()` says "checking" while restoring, and starts a new try (at most every 10 s) instead of
+    "signed_out", so the Settings page heals itself when the network is back.
+  - `google_token()` asks Google 3 times. Only a `RefreshError` reads "has expired"; a network failure reads "could
+    not reach Google … Check the internet connection".
+- **Tests:** `tests/test_signin_restore.py` (6), with a stand-in that restores as the engine copy does. Full suite 510
+  passed, 19 skipped.
+- **Committed** `22e31a4` and pushed. **Mac 2026.11.30.2 built and installed** (14:17, as 2026.11.30.1):
+  - Database and categories copied to `~/NoteStudio_backups/*-before-install-20261130-141648`.
+  - Quit by AppleScript, swapped by move, opened. It answered in 4 s.
+  - Settings first said "Checking the saved Google sign-in with PW…", then "Signed in as prashant.kumar15@pw.live" a
+    few seconds later, with no sign-in asked.
+  - The replaced app was deleted; `dist/` is empty.
+  - Gates `before_install_20261130_2` → `after_…`: nothing lost (only the database changed); drift clean.
+  - Not published to the team folder.
+
+## New notes made 3 at a time; audio lines spoken 4 at a time — 30 November 2026
+
+The user: "can we increase the notes making process by running multiple generation one at a time". They chose
+3 at a time, and the audio voice step faster too.
+- **Smart Queue (`job_queue.py`):**
+  - The Notes lane makes up to `at_once()` items at the same time: default 3 (`AT_ONCE_DEFAULT`), 1–5 chosen on the
+    Smart Queue page (`POST /queue/at-once`, setting `queue_notes_at_once`). Sheets stays one.
+  - `_group()`: engines inside NoteCraft (notesbot, typeset, audio; `"runs": "in_process"`) run side by side. Their
+    run state is per run: the shortnotes copy keeps task, cost, calls and exam profile in ContextVars, and typeset and
+    audio make a session per run.
+  - An engine that runs as its own program (upsc, pw_books), a Notes check and a practice set run one at a time each,
+    since the copy keeps its own files. A later item of another kind may start meanwhile.
+  - `STAGGER = 5` s between starts: a lost sign-in fails the first item and holds the queue before the next one starts
+    (the test `test_without_sign_in_the_run_says_what_to_do_and_the_queue_holds` caught that).
+  - Lane threads are a list per lane; the page and guide words changed; tour `2026-11-30-faster-notes`.
+- **Audio voice:**
+  - `voice._lines_at_once()` speaks a group's lines `LINE_WORKERS = 4` at a time, joined in the script's order. Parts
+    and fingerprints are unchanged, so earlier parts are still reused.
+  - `ai.Session.speech_line` gives up on a call after `SPEECH_WAIT = 60` s (`_within`, a daemon thread) and asks again,
+    as for a busy answer. A late call may still be billed by PW AI (about ₹0.3 a line); its answer is not used.
+  - `Session._paid` is under a lock.
+- **Tests:** `test_queue.py` +5 (3 at once in order, own-program engines one at a time, the stagger, real hand-drawn
+  runs side by side, the setting); `test_audio_notes.py` +2 (order kept with lines at once, a hung line asked again).
+  Full suite 503 passed, 19 skipped (before the last test was added), and the queue + audio files passed 3 times in a row.
+- **Committed** `ab8e7aa` and pushed. Then **Mac 2026.11.30.1 (No UPSC) built and installed** (14:07), the same way as
+  2026.11.27.3:
+  - Build log `_build/build_macos_20261130_1.log`; nothing active in the app.
+  - Database and categories copied to `~/NoteStudio_backups/*-before-install-20261130-140652`.
+  - Quit by AppleScript, swapped by move, opened. It answered in 4 s as 2026.11.30.1, and the Smart Queue shows "up to
+    3 at the same time".
+  - The replaced app was deleted. Only `/Applications/NoteCraft.app`; `dist/` is empty.
+  - Gates `before_install_20261130_1` → `after_…`: nothing lost (only the database changed); drift clean.
+  - Not published to the team folder.
+- The user's first own audio note: run 19 (6 Hindi "निश्चित समाकलन" lectures, 30 Nov 13:37) stopped for the Google
+  sign-in. Their Try again, run 20, completed: 18 min 18 s of audio, ₹58.78, in 21.6 min (on 2026.11.27.3, lines one at a
+  time).
+- **Gates:** compare `after_install_20261127_3` → `after_faster_notes_20261130`: nothing lost, no original touched. New:
+  runs 19–20; changed: the database and the sheet token. Drift clean.
+
+## Mac 2026.11.27.3 (No UPSC) built and installed: ZIP for Audio notes, no old versions kept — 27 November 2026 (20:32)
+
+The user: "build and install, then commit and push".
+- **Build:** `build_macos.py --without upsc` (no zip, not published) → 2026.11.27.3. The bundle holds the ZIP upload and
+  the no-old-versions code. Log: `_build/build_macos_20261127_3.log`.
+- **Install:**
+  - Database (SQLite backup API) and categories copied first to `~/NoteStudio_backups/*-before-install-20261127-203129`.
+  - No run active. Quit NoteCraft by AppleScript; it was closed after 2 s.
+  - Swapped `/Applications/NoteCraft.app`: old aside, `dist/NoteCraft.app` moved in (a move, so no copy stays in
+    dist), quarantine cleared, opened.
+  - It answered on 3100 after 4 s as 2026.11.27.3, and `/audio` accepts `.zip`.
+  - The replaced app was then deleted. Only `/Applications/NoteCraft.app` remains, and `dist/` is empty.
+- **Not published:** other Macs and Windows don't get 2026.11.27.3 until a build is published with `--publish`, with
+  the user's go.
+- **Gates:** compare `_build/before_install_20261127_3.json` → `after_…`: nothing lost, no original touched (changed:
+  `note_studio.db`, the sheet token). Drift clean. Full suite 497 passed, 19 skipped.
+
+## No old NoteCraft versions kept; 54 GB of old copies deleted — 27 November 2026 (18:15)
+
+The user (screenshot of Storage → Applications listing many NoteCraft copies): "delete these and avoid keeping the old
+version, add this in the project itself".
+- **Deleted** (none was open; checked by process path):
+  - `dist/`: 7 old apps, 5 disk images, the 2026.11.27.2 zip (already in the team folder) and 5 `kept-*` folders;
+  - `~/NoteStudio_backups/`: 6 `NoteCraft-installed-*.app`;
+  - `~/.note_studio/update_backups/NoteCraft-2026.11.27.1.app`.
+- **Result:** free space went from 95 to 149 GiB. Only `/Applications/NoteCraft.app` (2026.11.27.2) remains, and it
+  answers on 3100. The small database and categories copies in `~/NoteStudio_backups` were kept.
+- **In the project:**
+  - `packaging/build_macos.py` `clear_old_builds()` removes dist/'s earlier Mac builds (`NoteCraft*.app`/`.dmg`,
+    `NoteCraft_Mac*.zip`, `kept-*`) before building, instead of stopping with "Move it aside". It leaves `dist/team`
+    and other files alone, and stops if one of those apps is open.
+  - `note_studio/updater.py` `drop_backups()`: after a Mac self-update, the replaced app in `update_backups` is
+    removed once the new version opens (`settle_state` → done). Until then it stays, for a swap that fails. The tour
+    text says so.
+  - `packaging/build_installer.py`: `--keep` defaults to 1 (was 3).
+  - `CLAUDE.md`: new rule "No old app versions are kept".
+- **Tests:** `test_mac_updates.py` (+2: removes earlier builds, never an open one), `test_updates.py` (the backup
+  goes only after the new version opens). Full suite 497 passed, 19 skipped.
+- **Not built, installed or committed.** The installed 2026.11.27.2 still keeps its next update's backup until a
+  build with this change is installed.
+
+## Audio notes take a ZIP of the chapter's lectures — 27 November 2026
+
+The user: "also give option to upload zip file for audio notes".
+- **`audio_service.unpack()`:**
+  - A `.zip` upload (judged by its name: Word and PowerPoint files are ZIPs inside too, and stay "not a PDF") is opened
+    with Python's `zipfile`, with no program. Its PDFs join the other uploads; other files, `__MACOSX` and hidden files
+    are left out.
+  - Folders shared by all the PDFs (a zipped "Chapter 5" folder) are dropped from the names; deeper folders lead them
+    ("Day 2 - notes.pdf"), so lecture order follows the folders.
+  - Plain-words refusals: a ZIP that does not open, one locked with a password, one with no PDF inside, more than 20
+    PDFs, a PDF over the size limit, or a ZIP over 1,000 MB.
+- **`submit_chapter`:** unpacks first and returns `(id, created, lectures)`, so the toast counts the PDFs inside. With
+  one ZIP and an empty chapter name, the ZIP's name becomes the chapter name.
+- **Form:** accepts `.zip`, the drop-area words say so, and `app.js` lists a chosen ZIP without a join order (the app
+  gives that). Page guide `/audio` updated; tour `2026-11-27-audio-zip`.
+- **Tests:** `test_audio_notes.py` 29 (+6): a Mac-made ZIP through the app, folders and order, and four refusals. Full
+  suite 495 passed, 19 skipped.
+- Not built, installed or committed: the installed 2026.11.27.1 still takes PDFs only.
+
+## GitHub update on Windows (audio notes, CSIR NET, Google Docs, one team folder); 2026.11.27.3 built and installed — 27 November 2026 (15:30)
+
+**What the user asked (Windows PC):** "i have updated the code on github check and use it and then build and install",
+then "ok continue with build and install".
+
+**Merged:**
+- Local `main` fast-forwarded from `19a087d` to `origin/codex/macos-windows-compatibility` @ `2b46873` (8 commits, PR #1).
+- The 20 November Windows fixes (QBG One's sign-in, `google_registration.py`, kit timeouts, …) stay uncommitted on top.
+  - Backup before merging: `_build/github_update_20261127_local_backup/` (patch + the two untracked files). The git
+    stash entry "local uncommitted fixes 2026-11-20 …" is still kept.
+  - Two overlaps, both sides kept: `whats_new.py` (both imports; the Mac's tours, then `2026-11-20-signin-first`) and
+    this file. `guides.py`, `settings_routes.py` and `tests/test_installed.py` merged by themselves.
+- The branch changed no file under `engines/` or `NoteStudio_Kit/`.
+
+**Build Python:** `lameenc` 1.9.0 (cp313 win_amd64 wheel, the Mac's version) installed into Python 3.13. The branch's
+`requirements.txt` lists it for MP3 audio, and the builder stops without it.
+
+**Tests** (`_build/github_update_20261127_tests_merged.*`):
+- NoteCraft: **509 passed, 6 failed, 9 skipped** before `lameenc`. All 6 failures were in `test_audio_notes.py`
+  (WAV instead of MP3).
+- With `lameenc`: `test_audio_notes.py` **23 passed**, so the suite is 515 passed, 9 skipped.
+- Engine suites not rerun: no engine file changed since the 20 November run.
+
+**Build** (`--without upsc --without pw_books --keep 1000 --keep-package`, no upload; log `_build/github_update_20261127_build.log`):
+- `dist/team/2026.11.27.3-noupsc-nopwbooks/NoteCraft_Setup_NoUPSC_NoPWBooks_2026.11.27.3.exe`, 195,191,419 bytes.
+- SHA-256 `7adc9f94c6b6a67a19e23ed6567f82372e673eeaba35fde41df5083c21827d92`.
+- Staged: `_build/2026.11.27.3-noupsc-nopwbooks-fvx46sx3`.
+- All builder checks passed: team key and QBG One's registration built in; imports 50 + 48; clean package;
+  `--check` with 13 pages; QC mock run.
+- The package carries `lameenc`, `note_studio/audio` and the `csir_net` pack.
+- The builder removed the 2026.11.20.1 staging copy itself (`--keep-package` keeps only the current one).
+
+**Install** (`_build/install_update_20261127.py`):
+1. Backup of 36 runs and 251 files; idle and integrity confirmed. NoteCraft was not running, so nothing was closed.
+2. Silent installer 15:25:58–15:26:52, exit 0.
+3. Started `NoteCraft.exe`: launcher 22916, :3100, version 2026.11.27.3.
+4. Checks:
+   - 339/339 app files identical to staging;
+   - 10 pages 200 (`/`, `/signin`, `/new`, `/audio`, `/runs`, `/queue`, `/automation`, `/settings`,
+     `/settings/categories`, `/settings/system`);
+   - CSIR NET offered on `/new`;
+   - signed in on `/signin` with the QBG One client;
+   - history tables identical; only `update_checked` and `whats_new_state` changed.
+
+**Gates:**
+- Drift passes with the approved PW Books reference (`_build/github_update_20261120_drift_gate.py`): merged tree and
+  installed copy (81/81).
+- `compare before_github_update_20261127 → after_install_20261127`: **STOP**, reported to the user, waiting for them.
+  - "Data gone": only `note_studio.db-wal` (0 bytes before) and `note_studio.db-shm` (SQLite's shared-memory index).
+    SQLite removed them when it closed the database cleanly.
+  - JSON entries lost: 0; originals touched: 0.
+  - Changed: `note_studio.db` and the protected sheet token `89bee3….protected.json` (refreshed by the app at start).
+  - New: the seeded `categories/csir_net` pack.
+
+**Not done (needs the user):**
+- Accepting the compare STOP above.
+- Commit/push.
+- Uploading the installer to the team folder (the Mac session asks for the `.exe` to be dropped there by hand).
+- A paid Audio notes or CSIR NET run on Windows.
+
+## Mac and Windows update from one folder (the team folder), as in Doubt Desk; Mac 2026.11.27.2 — 27 November 2026 (13:00)
+
+The user: "i want to give both update from the same folder check it like it was in dout desk". They chose the team
+folder, the team key in the Mac app, and build, install, publish, commit and push.
+
+- **Doubt Desk** (`~/Projects/doubt-solving-bot`, read only) works like this:
+  - one Drive folder, "Doubt Desk Releases";
+  - every Windows and Mac installer carries the QBG service account `qbg-studio-bot@…`, encrypted; its Mac build
+    takes the key from `~/.config/qbg-toolkit/QBG-One-Service-Account.json`;
+  - file names carry the platform.
+- **NoteCraft now does the same:**
+  - Mac and Windows both read the team folder `1vQXzi3kWd-k_LnVcvF-Izeq2tKEND0zO`, which is the project's
+    `release.json` "releases".
+  - The names already keep them apart: `NoteCraft_Setup[_NoUPSC…]_<v>.exe` and `NoteCraft_Mac[_NoUPSC…]_<v>.zip`,
+    each with a `.txt` of notes. Each platform and edition takes only files with its own name (tested both ways).
+  - `packaging/build_macos.py`:
+    - the separate Mac folder is gone: `packaging/macos_release.json` is deleted and `mac_folder()` removed;
+    - every Mac app carries the team key at `Contents/Resources/source/deployment/service_account.json`, where
+      `updater.team_key()` finds it, as the Windows installer does. Only its email is printed.
+    - `team_key_source()` finds the key: `--team-key`, else the key added in Settings, else the QBG toolkit key on
+      this Mac. A key that is not a service account is refused. With no key the build stops, unless
+      `--no-team-key` is passed.
+    - `--publish` uploads into the team folder; `--publish <link>` uploads into that folder instead, and the app
+      still reads the team folder.
+  - Settings → Updates says "The team folder" on the Mac too. The hints say that both platforms share the folder and
+    that the Mac app carries the key.
+- **Move-over release 2026.11.27.2** (No UPSC): published once into the old "NoteCraft Mac updates" folder
+  (`1NomCq…`, private), because the installed 2026.11.27.1 reads only that folder. Zip 691,658,295 bytes,
+  SHA-256 `7cead972…825a`, Drive file `1dvOHiEwzoeGTu1w6v_R0uW9WPY3FjmVG`.
+- **Publishing into the team folder from this Mac is not possible yet.** The NoteCraft sign-in cannot see it, and
+  the service account owns no storage. Until the folder's owner gives the NoteCraft Google account edit access,
+  drop the Mac zip (and a `.txt`) into the team folder by hand, as the Windows `.exe` is.
+- **Tests:** `tests/test_mac_updates.py` 16 (+4: one folder, each taking its own; the Mac app reads the team folder;
+  the key is carried and only its email shown; a Mac with the key reads with it first). Full suite **489 passed,
+  19 skipped**.
+- **Installed by self-update:**
+  - The running 2026.11.27.1 found .2 in the old Mac folder, then downloaded and checked it.
+  - With no run going, Install update brought it back as 2026.11.27.2 ("Updated to 2026.11.27.2.").
+  - Its Check for updates now reads the team folder as `qbg-studio-bot@…`, with no error. No Mac zip is there yet,
+    so "Newest in the folder" is empty; the Windows files are skipped.
+  - Settings → Updates says "The team folder".
+- **Gates:**
+  - compare `_build/before_one_folder_20261127.json` → `after_…`: STOP only from the update's backup rotation. The
+    29,437 files of the kept `NoteCraft-2026.11.26.2.app` were replaced by `NoteCraft-2026.11.27.1.app`.
+  - No JSON entries lost and no original touched. Changed: `note_studio.db` and the sheet token.
+  - Drift (`--project . --baseline-ref HEAD`) is clean.
+- Committed: this change only. The audio session's work stays uncommitted.
+
+## First real audio note (run 18), and the voice fix in 2026.11.27.1 — 27 November 2026 (01:30)
+
+The user: "make a test audio note from my lecture pdfs" → "foundation notes which i make today", Rahul Sir, 15 minutes.
+- **Input:** the two Concise Notes PDFs from runs 15–16 (`chapter-16-loci`, 3 pages; `chapter-22-heights-and-distances`,
+  2 pages), sent to the running app (POST /new, category foundation) as one chapter, "Loci and Heights and Distances".
+- **Run 17 (00:34):** the script was made and checked (₹3.10). It then stopped at voice part 1: "This Google account is
+  not on the PW list".
+- **Cause:** PW AI's `/api/gemini/native` refuses both speech models for the app's key, with 403
+  `key_model_access_denied`. The account is allowed: the allowlist answered "allowed" and the script calls worked.
+  `/api/gemini/tts` (one voice per call) works for both models and answers WAV. `ai.py` read every 403 as the account.
+- **Fix (in 2026.11.27.1, built and installed by the CSIR NET session):**
+  - `typeset/ai.py` `_model_refused()`: that 403 is no longer a sign-in stop. Speech falls back to one line at a time;
+    a JSON call tries the next model.
+  - `audio/voice.py` `line_text()`: each line spoken alone is led by "Say this as Raju, a young Indian man chatting
+    with a college friend: natural, lively spoken Hinglish … urban Indian accent:". It was tried on one line and
+    transcribed back: followed, not read out. REVISION `audio-voice-v3`.
+  - Tests: `test_audio_notes.py` 23 (+2). The real 403 completes line by line, and a refused account still stops in
+    plain words. Full suite 484 passed, 19 skipped (the one failure then was the CSIR NET session's test, since fixed).
+- **The episode:**
+  - Spoken from the fixed source into a scratch copy of run 17: 94 calls, ₹26.02, 37 min.
+  - Parts 2 and 3 took 18 and 13 min: PW AI requests that hung until the 300 s timeout, then asked again.
+  - The parts were copied into run 17's `audio_parts`, then **Try again** in the app made **run 18**: complete, ₹0,
+    every part reused.
+  - Result: 9 min 12 s, MP3 6.6 MB, quality report "passed".
+  - Gemini listening check (₹1.28): no instruction read aloud, a male and a female voice taking turns, natural Hindi,
+    no glitches.
+  - Total paid: **₹30.41** (script 3.10, voice 26.02, check 1.28; tiny probes besides, under ₹2).
+- **Short episode:** 15 minutes asked, but the 5 pages gave a 1,374-word script, about 7 minutes of words.
+- **Not done:** speaking lines in parallel or with a shorter speech timeout, which would shorten the 37 minutes.
+- **Gates:** compare `_build/after_csir_net_20261127.json` → `after_audio_test_20261127.json`: nothing lost, no
+  original touched. Only `note_studio.db`, the sheet token, run 17's new `audio_parts` and run 18 changed or are new.
+  Drift is clean.
+- Audio files stay uncommitted: the user has not asked for a commit.
+
+## CSIR NET category: B.Sc.-style notes with each lecture PDF's own header name and logo; Mac 2026.11.27.1 — 27 November 2026
+
+The user asked for "more categories for notes generation which follow the B.Sc. style, but the name and logo come by
+auto-fetching from the PDF", then to build, install, commit and push. They sent four CSIR NET notes PDFs, made in the
+same LaTeX template family:
+- `LifeScience_Biomolecules Part 1_ Proteins.pdf`
+- `Physics_Potentials.pdf`
+- `Mathematical Fundamental Handbook.pdf`
+- `Chemistry _Periodicity_ Rules for Electron Filling.pdf`
+
+Each prints a running header: the name on the left (e.g. "CSIR NET - Life Sciences") and the unit on the right
+(e.g. "Unit 1: Biochemistry"). None of them has a logo.
+
+- **New** `note_studio/typeset/source_brand.py` reads a lecture PDF's running header. Nothing is guessed:
+  - Text in the top 10 % of the page counts when it repeats on the same side on at least 60 % of the first 12 pages,
+    is at most 13 pt, and is not a page number. Its left part becomes `header_left` and `footer_left`; its right
+    part becomes `header_right`.
+  - A logo-sized picture repeated in the top 15 % becomes the corner logo and the faded watermark, drawn as the PW
+    logo is (`render.Branding.logo`, `render.own_logos`, `render.logo_box`). A wide logo is 11 mm tall and at most
+    3.5× as wide.
+  - A one-page PDF counts only small text in the top 4.5 %.
+  - The words come out right on all four PDFs. A PW concise-notes PDF gives the PW logo.
+- **The notes:** `engines/typeset.make_notes` reads the header first when the category has `branding.from_pdf`.
+  - `source.extract(furniture=…)` leaves out of the content the header lines (AI-read or text), bare page numbers at a
+    page's top or bottom, and the header logo. They are listed in `source_map.json` `excluded_furniture`.
+  - The quality report's first check is "Header name and logo": what was taken, or why the category's words stayed.
+  - With no logo in the PDF, the category's PW logo choice applies.
+  - A Word input keeps the category's words.
+  - Categories without `from_pdf` are unchanged.
+- **Category** `note_studio/packs/csir_net` (built in, seeded on start like B.Sc.):
+  - subjects Life, Physical, Chemical, Mathematical and Earth Sciences;
+  - offers `typeset_notes`, plus Audio notes, which every category gets from the audio session's work;
+  - `from_pdf: true` and `pw_logo: false`, so no Google Docs type;
+  - fallback words "CSIR NET" | "CSIR NET Notes".
+- **Settings → Categories:**
+  - per category with B.Sc.-style notes, the switch "Header name and logo: From each lecture PDF / This category's own
+    words" (`/settings/categories/{id}/from_pdf`, `category_admin.set_from_pdf`, a `.bak` first);
+  - Add a category has the checkbox for it, kept only when B.Sc.-style notes are chosen.
+- **Also:**
+  - What's new tour `2026-11-27-csir-net`;
+  - the New notes and Settings page guides;
+  - `tests/test_gdoc_pdf.py` no longer depends on the order of PDFs made in parallel (it failed now and then).
+- **Tests:**
+  - `tests/test_source_brand.py` (11) and `test_category_packs` (csir_net seeded);
+  - full suite in the working tree passed;
+  - the committed tree alone (without the audio session's uncommitted files) also passed, except
+    `test_gdoc_app::test_a_missing_sign_in_holds_the_queue`, which is old and timing-dependent and passes when rerun.
+- **Not checked with AI:** no paid run was made. The default path reads every page with AI; the header lines it
+  transcribes are dropped by the same rule, which is tested with saved page answers.
+- **Not done:** vector-drawn logos and Word headers are not read.
+- **Mac 2026.11.27.1** (No UPSC):
+  - The 26.2 output was moved to `dist/kept-20261126-2-noupsc/`.
+  - Built with `build_macos.py --without upsc --zip --publish`: zip 691,655,292 bytes, SHA-256 31c506d9…5abe,
+    Drive file 1IXh51UHpk5JwOPNctr64hES1x2-vkqUQ. It includes the audio session's voice-step fix as it was in the tree.
+  - Installed by self-update at 00:55 (no run active; the audio session was told before and after). It was back on
+    3100 as 2026.11.27.1 within a minute. `~/.note_studio/categories/csir_net` was seeded, and New notes and Settings
+    show CSIR NET with its switch.
+- **Gates:**
+  - `data_guard` snapshot `_build/before_csir_net_20261127.json`;
+  - compare with `after_csir_net_20261127.json`: STOP only from the update's backup rotation. The 29,429 files of
+    `update_backups/NoteCraft-2026.11.26.1.app` were replaced by `NoteCraft-2026.11.26.2.app`; no JSON entries
+    lost; no original touched. Changed: `note_studio.db`. New: the `csir_net` pack;
+  - drift: STOP only for the known reason (the originals are not on this Mac); `git status engines` is clean.
+- **Commit:** only this session's files and hunks. The audio session's work stays uncommitted at its request: `audio/`,
+  `audio_service.py`, `engines/audio.py`, its hunks in shared files and its HANDOFF sections.
+
+## "Bsc Nursing Notes": a PDF of every made Doc, its link in Concise Notes Link (853 rows) — 26 November 2026 (night)
+
+The user asked to "convert doc into pdf and paste the link"; they chose all 853 B.Sc.-style Docs, links in column M
+"Concise Notes Link" (empty in every row before).
+- **New code** `note_studio/gdoc_pdf.py` (+ `gdoc_sheet.write_pdf_link`, `gdoc_sheet.asked_again`, now also used by
+  `gdoc_service.write_link`; `gdoc_sheet.read` returns each row's `pdf` and the tab's `pdf_column`):
+  - the PDF is the Doc's tabs exported one by one (`gdoc_make.export_tab`) and joined with pypdf, a bookmark per tab
+    when there are several. A whole-Doc export breaks pages differently from what the quality check passed
+    (row 113: 4 pages instead of 3), so it is not used;
+  - one Drive folder per sheet tab, "Bsc Nursing Notes - PDFs (B.Sc. style)" (id 1afLbw9EbCaiCcaaMXPlhCH3ScbHBAYcC),
+    in the NoteCraft sign-in's My Drive; folder and PDFs readable by anyone at the account's domain with the link;
+  - each Doc is uploaded once: `~/.note_studio/gdoc/pdfs.json` remembers it, so asking again only writes missing links;
+  - a link goes into M only while that row's P still links the same Doc, only into an empty cell, never by adding a column.
+  - Tests: `tests/test_gdoc_pdf.py` (6). Full suite 472 passed, 19 skipped.
+- **Run** (`_build/gdoc_pdfs_20261126.py`, the app's code path with NoteCraft's sign-in; no AI, no cost): rows 113 and
+  251 as a pilot (checked by eye: logo, watermark, footer, bookmarks), then the other 851 in 44 min, 3 at a time.
+  Result: 853 of 853 rows have M = the PDF of their P Doc; 8,684 pages, 1.33 GB. Results JSON `_build/gdoc_pdfs_20261126_*.json`.
+- **Not yet in the app:** no button, and new sheet runs do not make the PDF by themselves. A PDF does not follow later
+  edits of its Doc. The 25 rows still without a Doc (equations, drawings) have no PDF either.
+
+## Mac 2026.11.26.2 (No UPSC) built, published and installed by self-update — 26 November 2026 (13:15)
+
+The user said "when it complete then build and install" once the other session's MP3 audio work was finished (its last
+message, 13:00: 466 passed, 19 skipped; no file changed after 12:57).
+- **Tests:** 466 passed, 19 skipped (full suite, 13:08).
+- **Build:** the other session's 2026.11.26.1 output was moved (not deleted) to `dist/kept-20261126-1-noupsc/`, then
+  `build_macos.py --without upsc --zip --publish --notes "…MP3…Raju and Riya…"` → 2026.11.26.2, zip 691,633,093 bytes,
+  SHA-256 2c3825c6…6c92, Drive file 1LlPAMEVG57h-2CyNuJ0xqJaTnilnLv1a in "NoteCraft Mac updates". `lameenc` is in the bundle's libs.
+  Log: `_build/build_macos_20261126_2.log`.
+- **Install by the app's own update:** Check for updates (POST /update/check) → downloaded and checked in 2 min →
+  no run or job active → Install update at 13:14 → reopened 13:15 as 2026.11.26.2 ("Updated to 2026.11.26.2.");
+  backup `~/.note_studio/update_backups/NoteCraft-2026.11.26.1.app`. The startup "Sign in" message cleared on the next check.
+- **Gate:** compare says STOP only because the one kept backup rotated (old `NoteCraft-2026.11.25.2.app` replaced by
+  the 2026.11.26.1 one, by design); otherwise only `note_studio.db` changed, nothing lost, no original touched,
+  engines have no diff against HEAD. Not committed (the tree still holds both sessions' uncommitted work).
+
+## Audio notes as MP3 — 26 November 2026
+
+The user: "okay give me mp3", after being offered the `lameenc` library (an install, no program) or an MP3 voice route.
+- `lameenc` 1.9.0 (LGPL; a 126 kB wheel with LAME inside) was installed into `.venv`; the Mac build bundles
+  `.venv`'s packages. It is in `requirements.txt` for the Windows builder's environment. No ffmpeg or other program.
+- `audio/voice.py`:
+  - `mp3_of()` writes the joined PCM as MP3: mono, 44.1 kHz (MPEG-1, like the reference episode), 96 kbps,
+    quality 2. That is about 11 MB for 15 minutes; the sample was 14.6 MB at 128 kbps stereo.
+  - `join(..., mp3=True)` is used for the episode only. Saved parts stay lossless WAV, so a reused part is never
+    encoded twice.
+  - Without the library the episode is a WAV, and the quality report says so.
+- Registry "You get" says MP3. Tour `2026-11-26-audio-mp3`: MP3 audio, and the reference sound (Raju and Riya).
+- Tests: `test_audio_notes.py` 21 (+1: MP3 frames, size at 96 kbps, the WAV fallback). Full suite **466 passed,
+  19 skipped**.
+- The installed app (2026.11.26.1) still writes WAV until the next build.
+
+## "Bsc Nursing Notes": 16 more rows made on 2026.11.26.1 (853 of 878 rows have a Doc) — 26 November 2026 (midday)
+
+The user shared the 14 unreadable sources and said to make the remaining rows once the other session had built and
+installed 2026.11.26.1 (it has the link retry, code-block marker and Drive rate-limit fixes; checked in the bundle).
+- **The tab changed overnight:** one row near the top was removed, so every row after it moved up by one (old 114 is
+  now 113), and a new row 879 ("Communication and Utilization of Research") was added. All 837 made Docs were still
+  in column P (checked by Doc id against every done run item), so nothing was lost; the app writes a link by
+  matching the source Doc, not only the row number.
+- **Run 14** (app, Sheets lane, 3 at a time; 12:47–12:56; ₹51.62): rows 113, 251, 255, 286, 314, 327–330, 334,
+  338–341, 343, 345, 347–349, 352, 376, 383, 384, 398, 410, 416, 431, 461, 462, 469, 470, 478, 486, 688, 691, 706, 817,
+  829, 840, 841, 879.
+  - **16 made:** 13 of the 14 newly shared rows, the 2 code-block rows (now 410 and 688) and the new row 879.
+    Row 251 (Myocardial Disorders) is a whole unit: 13 tabs, 100 pages, ₹30.12.
+  - **25 not made, nothing spent:** 23 have a Google Docs equation (327–330, 334, 338–341, 343, 345, 347–349, 352,
+    383, 384, 486, 706, 817, 829, 840, 841; row 341 was one of the unshared ones and turned out to have an equation),
+    and 2 have a drawing (376, 691).
+  - **5 flagged:** 251 ("Mostimportant"), 398 and 469 (raw LaTeX in the source), 478 (source typos `20{-22G`, `→$`)
+    are the sources' own text. 462 is a real layout point: the "Dysplasia (Pre-malignant)" table row splits across the
+    page and leaves page 2 almost empty.
+- The old unlinked failed-check Docs for these two code-block rows (made in run 11/12) are still in Drive; trash them only if the user says so.
+
+## Audio notes follow the team's reference episode — 26 November 2026
+
+The user downloaded their audio-notes sample ("WhatsApp Audio 2026-11-25 at 5.13.21 PM.mpeg") and asked to take it as
+the reference.
+- **The file, read for free:** MP3, 15 min 14 s, 128 kbps, 44.1 kHz stereo, 14.6 MB. Its tag shows an M4A
+  converted by ffmpeg (Lavf), likely a NotebookLM download sent over WhatsApp.
+- **Heard once** by PW AI (Gemini 3.7, the NoteCraft sign-in; the user approved; ₹4.79):
+  `_build/audio_reference_20261126.py` → `.json` (transcript, speakers, segments, delivery) and `.txt`.
+  - A is a young man: he opens and asks, recaps with analogies. B is a young woman: she explains most and sums up
+    lectures. Names are never said; the teacher is "Amit Sir".
+  - 170 turns, 2,823 words (about 185 a minute), a median of 16 words a turn, with many 1–3-word reactions
+    ("Wahi toh.", "Sahi baat.", "Mhm."), fillers and laughs.
+  - Formulas are said "W is equal to F dot s", "F is equal to minus dU by dx".
+  - The flow goes lecture by lecture and ends with praise of the teacher's notes and a confident wrap-up.
+
+**Changed** (code; tests pass; not built)
+- `audio/script.py` (`audio-script-v2`):
+  - each friend's gender, with Hindi verb agreement;
+  - roles from the sample;
+  - short turns with quick reactions in between;
+  - fillers, and laughs written as "haha";
+  - formulas said the classroom way;
+  - which lecture each idea came from;
+  - 185 words a minute and 16.6 words a turn, so 15 min is about 2,775 words in about 167 turns.
+- `audio/reference_excerpt.txt`: 31 turns of the sample (the banter, the teacher's praise, lecture 1 and a formula).
+  They are sent as manner only ("Never copy its content, sentences or opening"), with the run's friends and
+  teacher in place of A, B and "Amit Sir".
+  The team's prompt is unchanged; only its example names are swapped, as before.
+- `audio/voice.py` (`audio-voice-v2`): the speaking style names each friend as a young man or woman (from the voice),
+  with a brisk natural pace, quick reactions, light laughs and an urban Indian Hinglish accent.
+- Defaults: Raju (Puck, male) and Riya (Kore, female). The prompt's "Raju aur Ram" were examples ("jaise"), and a
+  woman's voice needs a woman's name. Both are editable under More options, with hints.
+- Tests: `test_audio_notes.py` 20 (+1). Full suite **465 passed, 19 skipped**.
+- **Not changed:** the audio is still WAV (about 43 MB for 15 min, against the sample's 14.6 MB MP3). MP3 without
+  ffmpeg would need the `lameenc` library bundled into the app (an install), or a voice route that answers MP3
+  (ElevenLabs or OpenAI, one line per call). This is the user's call.
+- **Built and installed 2026.11.26.1, No UPSC** (the user: "build and install"). It also carries the Nursing
+  session's three Google Docs fixes below.
+  - The .4 build was moved to `dist/kept-20261125-4-noupsc/`.
+  - `build_macos.py --without upsc --dmg --zip` → PACKAGE_OK. Log: `_build/build_macos_20261126_audio_ref.log`.
+    - dmg: 956,334,044 bytes, SHA-256 `e930720a…599d4`.
+    - zip: `NoteCraft_Mac_NoUPSC_2026.11.26.1.zip`, 691,499,534 bytes, SHA-256 `11df0859…ffd9a4`. Not published.
+  - NoteCraft was idle (13 runs, nothing waiting or running) and was quit by a normal Quit.
+  - Backups in `~/NoteStudio_backups/`: `note_studio-before-install-20261126-124634.db` (integrity ok),
+    `categories-before-install-20261126-124634`, and the old app `NoteCraft-installed-20261125-4-noupsc.app`.
+  - `ditto` → identical to the build. Reopened: v2026.11.26.1, signed in; `/audio` shows Riya and Kore.
+  - Gate: nothing lost, no original touched. Changed: the database (app start). Drift clean; `engines/` no diff.
+  - Note: other apps on this Mac (QBG One, Doubt Desk, QBG Data, Doubt Desk Data) also run a program named
+    `DesktopLauncher`. Check that NoteCraft has quit by its PID or path, never by that name.
+
+## "Bsc Nursing Notes" rows 108–879 made (837 of 877 rows have a Doc); 3 fixes in code — 26 November 2026 (night)
+
+The user asked: "did you remember bsc nursing note continue the remaining note", then "start runing i will charge it".
+Everything below ran from the installed app (2026.11.25.3, No UPSC), 3 rows at a time. PW AI, Gemini 3.7, no cap.
+
+| Run | What | Made | ₹ |
+|---|---|---|---|
+| 11 | rows 108–879 (772) | 513, then stopped at 02:21 (see fix 1) | 1,118.59 |
+| 12 | Try again from run 11 (259 rows; row 651's checked Doc reused) | 217 | 558.67 |
+| 13 | rows 764 and 835 (Google's rate limit, fix 3) | 2 | 4.71 |
+
+- **Total: 732 notes, ₹1,681.97.** The sheet check (free) shows 837 of 877 rows with a Doc in P. 40 are left.
+- **40 rows without a Doc**, none of them paid:
+  - **Source Doc cannot be opened by the NoteCraft account** (14): 114, 252, 256, 287, 315, 342, 399, 417, 432,
+    462, 463, 470, 471, 479. These need sharing, or a correct link in the sheet.
+  - **Google Docs equation in the source** (21): 328–331, 335, 339–341, 344, 346, 348–350, 353, 384, 385, 487,
+    707, 818, 830, 841, 842.
+    - Google gives no API (not even an export) for what is inside an equation.
+    - The gaps sit at things like "High-flow [O₂?] via…" and "Delayed ([?]) / Rapid ([?])".
+    - The content team must type them as text.
+  - **Google Drawing / object without a picture** (2): 377, 692.
+  - **Code block** (2): 411, 689. Fixed in code (fix 2). These need the new app, then Try again.
+    - Each left an unlinked, failed-check Doc in Drive: 411 → `1r148YZU…`, and one for 689 in run 12.
+- **Quality review: 120 made notes "need attention"** (139 points).
+  - 71 "language" points (missing spaces and the like) and 33 "formula_render" points (raw LaTeX such as
+    `$30^\circ$` or `\text{ mmHg}`, sometimes pasted twice) are the sources' own text. The Docs passed word for
+    word, and 276 and 343 were checked against the source. Content is locked, so they are kept.
+  - 35 "layout" points in 29 notes: 160, 169, 179, 249, 269, 276, 402, 405, 420, 426, 431, 449, 460, 464, 475,
+    484, 499, 582, 594, 608, 655, 694, 703, 716, 719, 735, 750, 847, 855.
+    - 23 are a heading at a page bottom before a table or box. Google ignores keep-with-next before a table, and
+      headings already have it.
+    - The rest: narrow table columns (269), a trailing empty page (276), a last line alone on a page (426, 484,
+      594), a split flowchart (475), a cropped table picture (582), and a bulleted heading (655).
+  - The full list is in the run folders' `result.json` → `quality`.
+- **Fixes in code** (not in the installed app yet; they need a release):
+  1. `gdoc_service.write_link()`: writing a row's link tries 3 times on a dropped connection or a busy Google.
+     If it still fails, only that row fails ("Made and checked… Try again writes it"), not the run.
+     - Run 11 stopped on "Connection reset by peer" while re-reading the sheet for row 651's link.
+  2. `gdoc_source._clean()` drops U+E907, Google Docs' hidden code-block start/end marker. Docs will not insert it,
+     so the word-for-word check failed on rows 411 and 689.
+  3. `gdoc_writer.rate_limited()`: Drive's 403 "userRateLimitExceeded" waits and retries like a 429. The template
+     copy now uses `_execute(..., outages=False)`; after a 5xx a copy may exist, so it is not retried.
+  - Tests: +1 in `test_gdoc_app.py`, +2 in `test_typeset_gdoc.py`.
+- Gate: nothing lost, no original touched. Changed: the database and token. New: 8,071 run files.
+- Claude kept the Mac awake with `caffeinate -i -t 36000` during the run, and stopped it afterwards.
+
+## Audio notes: a finished chapter's revision podcast — 25 November 2026 (evening)
+
+The user wants audio notes once a chapter is finished: the day-wise lecture notes are merged, and two friends
+revise the chapter in a podcast. The team does this today in NotebookLM, with the prompt in
+`~/Downloads/Voice Note.docx`. The user's choices:
+- Later the lectures come from a sheet; for now they are uploaded by hand in the app.
+- "dont use local ffmpeg use ai for this".
+- An "Audio notes" section in the Make notes menu (the user sent a screenshot).
+
+**Built** (code only: not committed, not built, nothing paid; the user will test it)
+- `note_studio/audio/`:
+  - `prompt.txt`: the docx text word for word (SHA-256 `e45783f0…`, pinned by a test). Only its example names
+    change per run: "Rahul Sir" becomes the Teacher name, "Raju aur Ram" the friends' names.
+  - `chapter.py`: PDFs joined in lecture order (Lecture 2 before 10) with a bookmark each. PW AI gets a lighter
+    copy when the join is over 40 MB.
+  - `script.py`: the system text asks only for a voice-readable form (two speakers, spoken words only) and the
+    length. Gemini 3.7 writes JSON lines, then a second call checks every line against the notes. A correction
+    is placed only where it fits; topics left out are listed. The script is also plain text ("Raju: …").
+  - `voice.py`: groups of about 1,800 characters, each spoken in one native Gemini call with two voices
+    (`gemini_native`, `speechConfig.multiSpeakerVoiceConfig`).
+    - If PW AI refuses that request (4xx), the rest is spoken line by line through `gemini_tts`.
+    - PCM is joined into one WAV with Python's `wave` module; an MP3 answer is joined as frames. No ffmpeg.
+    - Parts are saved under a fingerprint of their lines and voices, so Try again or a fixed script pays only
+      for changed parts.
+- `typeset/ai.py`: `Session.speech()` / `speech_line()` (same retries, budget and sign-in stops) and `audio_of()`.
+- `engines/audio.py`: join → script → check → voice.
+  - "After I check the script" stops after the check.
+  - A run stopped at the voice keeps its script, and Try again reuses it.
+  - Outputs: `<chapter> Audio notes.wav`, `… Audio script.txt`, `… merged notes.pdf`, `Quality report.json`.
+- `audio_service.py`: the whole chapter is one queue item and one run (source `audio`). Also: Make the audio
+  from a fixed script (a new voice-only run, which reuses unchanged parts), and Try again.
+- Registry `audio_notes` (engine `audio`):
+  - Models: Gemini 3.7 for the script and check; voice `gemini-3.1-flash-tts-preview` then `gemini-2.5-flash-preview-tts`.
+  - Hinglish only (`own_languages`).
+  - Form options: teacher name, chapter, length 10/15/25 min, when the audio is made; under More options the
+    friends' names and voices (12 Gemini voices).
+- Categories: every category offers it by itself (last in its list). Settings → Categories can stop offering it
+  (`"offer_audio": false`, `.bak` first). A category whose own types are all missing (UPSC in the smaller
+  installer) offers nothing.
+- Pages:
+  - Make notes menu → Audio notes (`/audio`, the New notes form with the type fixed); also a type card on New notes.
+  - Run page: an audio player, the script in a box with Make the audio, and Start another goes to `/audio`.
+  - Settings → AI models has the "Speaking the script" stage.
+  - Tour `2026-11-25-audio-notes`; guides for `/audio`, `/new`, `/runs` and `/settings`.
+
+**Tests and gates**
+- 461 passed, 19 skipped (the baseline this afternoon was 440). `tests/test_audio_notes.py` is new (19).
+  `test_note_types`, `test_gdoc_app` updated: types now end with `audio_notes`, and the newest tour is the audio one.
+- Looked at in a scratch copy (port 3299, scratch data, fake PW AI): `/audio` and a finished run's page.
+- `data_guard` compare (`_build/before_audio_notes_20261125.json` → `after_…`): nothing lost, no original touched.
+  - New: 29,421 files, all `~/.note_studio/update_backups/NoteCraft-2026.11.25.2.app`. The installed app updated
+    itself to 2026.11.25.3 during the session.
+  - Changed: the database and the token (the running app). Drift clean; `engines/` no diff.
+
+**Not known until the first real run** (needs the user's go: it is paid)
+- Does the proxy's `/api/gemini/native` route accept the speech models with `speechConfig`? If not, the line-by-line
+  route is used, if `/api/gemini/tts` answers. Its answer shape is guessed (`result.audio_base64`); `audio_of`
+  also reads Gemini's inline data.
+- How Gemini's voices sound reading romanised Hinglish. Sarvam and ElevenLabs routes exist in `pw_access`, but
+  are not wired.
+- Size: WAV at 24 kHz is about 2.9 MB a minute (15 minutes ≈ 43 MB). MP3 needs a route that answers MP3.
+- Next: the sheet as the source of a chapter's lectures.
+
+**Built and installed 2026.11.25.4, No UPSC** (the user: "build and install"; then "Quit it and install")
+- The .3 build was moved to `dist/kept-20261125-3-noupsc/` (app, dmg, zip).
+- `build_macos.py --without upsc --dmg --zip` → PACKAGE_OK. Log: `_build/build_macos_20261125_audio.log`.
+  - `dist/NoteCraft.dmg`: 962,225,163 bytes, SHA-256 `d3c3d16f…a23e8e6`.
+  - `dist/NoteCraft_Mac_NoUPSC_2026.11.25.4.zip`: 691,491,826 bytes, SHA-256 `94f4da1a…3052c`, carrying the
+    update pop-up notes.
+  - The built app holds `note_studio/audio/` (prompt byte-identical) and `audio_service.py`.
+- **Not published.** `--publish` was refused by the permission check (an upload the user had not asked for), so the
+  Mac release folder still holds .3. To publish later: `build_macos.py --publish` per the section below, or upload
+  that zip.
+- Install:
+  - The user's NoteCraft .3 was idle (no run or queue item waiting or running). It was quit with their OK, by
+    a normal Quit (`osascript … quit`).
+  - Backups in `~/NoteStudio_backups/`: `note_studio-before-install-20261125-182025.db` (integrity ok, 10 runs),
+    `categories-before-install-20261125-182025`, and the old app `NoteCraft-installed-20261125-3-noupsc.app`.
+  - `ditto` → `/Applications/NoteCraft.app`; `diff -rq` shows it identical to the build. Opened: port 3100 answers
+    v2026.11.25.4 and is still signed in.
+  - The live app shows Make notes → Audio notes; `/audio` offers B.Sc., Foundation, NEET-JEE and Nursing (no UPSC
+    in this edition). Settings has the switch and the "Speaking the script" stage.
+- Gate (`_build/before_install_audio_20261125.json` → `after_…`): nothing lost, no original touched, nothing new.
+  Changed: the database and the token (app start). Drift clean; `engines/` no diff.
+- Nothing was committed. The tree also holds the other session's uncommitted Mac-update work (see the next section).
+
+## Mac app: No UPSC edition that updates itself (2026.11.25.2 → .3 proven) — 25 November 2026 (evening)
+
+The user asked: "is auto update is workin on this app", then "i dont want that version it was with upsc exclude it
+then make it for auto update".
+
+**Why it did not work on the Mac**
+- The updater was QBG One's Windows flow: `NoteCraft_Setup_<v>.exe` from the team release folder, run by PowerShell.
+  It switched itself off unless `NoteCraft.exe` was found.
+- The team folder (`1vQXzi…`) is not shared with the NoteCraft sign-in on this Mac.
+  - Drive answers an empty list for a folder you cannot see, so the app said "Up to date". It now says the folder
+    is not shared.
+
+**What was built**
+- `version.setup_name(edition, mac=True)` gives `NoteCraft_Mac[_NoUPSC…]`. `version.mac_app_root()` finds the
+  `.app` this Python runs inside.
+- `updater.py` on the Mac app (`MAC = version.MAC_APP`):
+  - looks for `NoteCraft_Mac_<edition>_<v>.zip` (never a Windows `.exe`, never another edition);
+  - `installed_root()` is the `.app`, so the 5-minute background check and download run;
+  - the download is refused unless Drive's SHA-256 and size match and the file starts `PK`;
+  - `install()` → `unpack_mac()` unzips with `ditto` next to the download and checks the version, edition,
+    launcher and runtime. Then the zip is deleted.
+  - `MAC_HELPER` (`/bin/sh`, its own session) waits for NoteCraft's own programs to end (matched by program path
+    via `ps comm`, never by command line) and moves the old app to
+    `~/.note_studio/update_backups/NoteCraft-<old>.app` (one backup kept). It then moves the new app in, opens it
+    and writes `exit N` to `<log>.result`.
+  - Any failure puts the old app back and opens it. Log: `$TMPDIR/notecraft_update/install_<v>.log`.
+  - When the first check at start-up runs before the sign-in is back, it tries again in 30 s, not 5 min.
+- `update_delivery.py`: the file ending and first bytes come from the updater (`.zip`/`PK` on the Mac).
+- Settings → Updates: "The Mac release folder", and a Mac hint.
+- What's new tour `2026-11-25-mac-updates`, shown only in the Mac app.
+- `packaging/build_macos.py`:
+  - `--without upsc` (and/or `pw_books`) uses the Windows builder's `edition_release`. It leaves out that
+    engine's code, libraries and wrapper; `packaged()` is the file filter.
+  - `--zip` writes `dist/NoteCraft_Mac_NoUPSC_<v>.zip`.
+  - `--publish [folder link]` uploads it as the NoteCraft sign-in and checks the SHA-256. The folder id is in
+    `packaging/macos_release.json` and is built into the Mac app's `release.json` "releases". The project's
+    `release.json` keeps the team (Windows) folder.
+  - The build's own temporary folder had overwritten the release-folder variable. It was renamed to
+    `release_folder`; 2026.11.25.3 was then uploaded with the same `publish()`.
+- Mac release folder: "NoteCraft Mac updates" in the NoteCraft sign-in's My Drive, id
+  `1NomCqCouPrJwwkl7UzL-OrMGTc__pUMN`. It is private (owner only).
+- Tests: `tests/test_mac_updates.py` (12, with real `ditto`/`sh` on synthetic apps). **442 passed, 19 skipped.**
+
+**Builds and the proof** (the user's go: "Yes, quit it now")
+- 2026.11.25.2, No UPSC: 1.8 GB app (the full one is 2.6 GB). Kept as `dist/NoteCraft-20261125-2-noupsc.app`.
+  - Installed by hand. The user's own NoteCraft (opened at 12:17, nothing running) was quit with their OK.
+  - Backups: `~/NoteStudio_backups/note_studio-before-install-20261125-171316.db` and
+    `NoteCraft-installed-20261125-1-full.app`.
+  - New notes no longer offers UPSC; Nursing is still there.
+- 2026.11.25.3, No UPSC: `dist/NoteCraft.app`, `dist/NoteCraft.dmg` (946,780,596 bytes, SHA-256 `ae8fdc3a…`), and
+  `dist/NoteCraft_Mac_NoUPSC_2026.11.25.3.zip`.
+  - The zip is 691,389,297 bytes, SHA-256 `a6f99e68…31675`, published as Drive file `1EcoIJKlt2QExII2aMoGz5oBe9O4ftjXP`.
+- The installed .2 found .3 by itself at 17:18:53 and downloaded it in 2 min ("ready"). Install update was pressed
+  at 17:21:05.
+  - The app closed at 17:21:35 after unpacking, the helper swapped it (`exit 0`) and it reopened at 17:23:12.
+  - "Updated to 2026.11.25.3." The sign-in came back; .2 is kept in `update_backups`.
+- **Bug found by the proof, fixed in code, NOT in the installed .3:** the helper matched processes with `pgrep -f`
+  on the app path. Claude's own watch loop named that path, so the helper waited 90 s and then killed that loop.
+  - The fix matches by program path, with a test in which a process that only names the app is left alone.
+  - The first update from .3 still uses .3's helper. Do not run commands naming
+    `/Applications/NoteCraft.app/Contents/` while it installs.
+- Gate: nothing lost, no original touched. Changed: the database and token. New: the 29k files of the kept .2
+  backup. Engines: no diff against HEAD.
+
+**Another session was working in the tree at the same time** (an "Audio notes" feature, uncommitted, about 20
+files, `note_studio/audio/`).
+- Both builds above were made before those edits; checked: no `audio/` and `ai.py` equals HEAD.
+- `settings.html` and `whats_new.py` hold both sessions' changes.
+- **Do not build or commit the whole tree while that work is unfinished.** A Mac build copies the working tree.
+  Commit only this section's files and hunks.
+
+**Releasing the next Mac version:**
+`.venv/bin/python packaging/build_macos.py --without upsc --dmg --publish --notes "fix one; fix two"`.
+Move `dist/NoteCraft.app`, `.dmg` and the old zip aside first.
+
+## Mac build gets its own version (2026.11.25.1); the 24 Nov fixes installed — 25 November 2026
+
+The user sent a screenshot of the installed Mac app's account menu: "Version 2026.11.19.1 · Development copy". They
+asked: "after new build also update the version name on frontend just like you are doing on qbg one and note craft".
+- Cause: only the Windows builder (`build_installer.py`) gave each build a new `YYYY.M.D.N`.
+  - `build_macos.py` copied the project's `release.json` as it was.
+  - `version.CHANNEL` knew only the Windows install layout, so the Mac app called itself a development copy.
+- `packaging/build_macos.py`:
+  - `mac_release()` gives the next version after the project's `note_studio/static/release.json`: the same day is
+    N + 1, a new day is .1. It keeps the release folder id.
+  - The version goes into the app's `release.json` and `Info.plist` (`CFBundleShortVersionString`/`CFBundleVersion`).
+  - It goes into the project's `release.json` only after the package check passes, so the next Mac or Windows build
+    counts on from it.
+- `note_studio/version.py`: `mac_app()` recognises the app's own runtime
+  (`NoteCraft.app/Contents/Resources/runtime`), and `CHANNEL` becomes "Mac app".
+  - `INSTALLED` stays False on the Mac. The updater's own check (`installed_root`, NoteCraft.exe) is unchanged.
+- What's new tour `2026-11-25-gdoc-again`:
+  - Try the unfinished rows again;
+  - why a row did not finish;
+  - long notes finish.
+- The Runs page guide has a step for Try the unfinished rows again.
+- Tests: +2 in `tests/test_installed.py`; `test_gdoc_app` updated for the new tour. **430 passed, 19 skipped.**
+- Build (user's go: "after new build"):
+  - The previous build was kept as `dist/NoteCraft-20261124b.{app,dmg}`.
+  - New `dist/NoteCraft.dmg`: 1,357,573,476 bytes, SHA-256
+    `225426a38403eaaf5dba2402ca148d2b9a9c0c4ce01129f52df79fcb5dd26fbc`.
+  - PACKAGE_OK. Log: `_build/build_macos_20261125.log`.
+- Install:
+  - Backups: the database (`~/NoteStudio_backups/note_studio-before-install-20261125-105442.db`, integrity ok) and the
+    categories.
+  - Nothing was waiting or running. Claude quit the copy it had opened itself on 24 Nov at 22:07.
+  - The old app is kept as `~/NoteStudio_backups/NoteCraft-installed-20261124b.app`.
+  - `ditto` → `/Applications/NoteCraft.app`; `diff -rq` shows it identical to the build.
+  - Reopened. The sign-in came back by itself, and the menu shows "Version 2026.11.25.1 · Mac app".
+- Gate:
+  - Compare: nothing lost, no original touched. Changed: the database and the sign-in token (app start).
+  - Engines: no diff against HEAD. Drift still says STOP on this Mac only because the originals are not here.
+- This build has every fix from the section below: parts, the complete-PDF check, resume, Try again, failure reasons.
+
+## 100 more "Bsc Nursing Notes" rows (2–107 all done); long tabs, cut-short exports, Try again — 24 November 2026 (night)
+
+The user asked: "make the next 100 rows from the sheet", then "and from the starting". So the run covered the first
+100 rows without a Doc from row 2: rows 2–15 and 22–107. Paid PW AI, Gemini 3.7, no spend cap.
+
+**Free size check first:** 15 rows are a whole unit in one tab of 900–3,743 paragraphs: 2–5, 7, 8, 11, 13, 73–76, 78–80.
+- The formatting call caps its answer at 12,000 tokens (about 600 choices), so those rows needed a fix.
+
+**Runs** (all show in the app's Runs page)
+
+| Run | What | Made | Time | ₹ (recorded) |
+|---|---|---|---|---|
+| 5 | 85 normal rows, from the installed app (3 at a time) | 84 + 1 failed (row 86) | 43 min | 180.89 |
+| 6 | 15 long rows, project code (`_build/bscn_long_rows_20261124.py`, 2 at a time) | 12 + 3 failed (rows 2, 3, 7) | 69 min | 249.22 |
+| 7 | Try again for rows 2, 3, 7 (`_build/bscn_retry_20261124.py`) | 3; the Docs of run 6 reused, no new formatting | 3 min | 24.15 |
+| 8 | Try again for row 86 | 1 | 1 min | 1.28 |
+
+- Not recorded in run 6 (old code): rows 2/3/7 formatting, ₹30.16. Not recorded in run 5: row 86's first formatting
+  (small).
+- **Total ≈ ₹487** for 100 notes.
+- Sheet check: rows 2–107 all have a distinct Google Doc link in P (105, with the 5 from earlier). Next: row 108.
+- Sign-in: after the reinstall, the app's one-time silent restore failed and a sign-in press timed out. Claude restarted
+  its own idle copy of the app and the restore worked.
+  - Suggestion: retry the silent restore later instead of only once.
+
+**Fixes in the project code** (NOT yet in the installed app, not committed)
+- `word_source.style`: a reference over 500 paragraphs (`STYLE_PART`) is formatted in parts.
+  - Each part is saved as `word_styles_part-NN.json`, so a retry pays only for missing parts.
+  - Each part may only choose for its own paragraphs; a reference of 500 or fewer still makes the one call it always did.
+- `gdoc_make.export_tab`: accepts only a complete PDF (`complete_pdf`: `%%EOF` and pypdf opens it).
+  - Google's export of three ~100-page tabs came back cut short, and the quality step failed on "EOF marker not found".
+- `gdoc_make.reusable`: a retry in a folder whose earlier attempt wrote and checked the Doc carries on with that Doc
+  (same source revision, still in Drive); it is checked word for word again. No duplicate Docs.
+- `gdoc_service`:
+  - A sheet run's "Try the unfinished rows again" (`retry_sheet`; payload `again_from` copies each row's saved folder).
+  - A failed row reports its paid formatting (`spent.json`) and a short reason, e.g. "Google answered 400: …".
+  - Full errors go to `~/.note_studio/logs/gdoc.log`.
+- Tests: 428 passed, 19 skipped (+3 in `test_typeset_word.py`, +4 in `test_gdoc_app.py`).
+
+**Quality flags, checked by hand.** Content is fine everywhere; the word-for-word check passed on every Doc.
+- Checker misreads (the source and the Doc have the spaces): rows 8, 54, 57, 60, 86, 103 and 104, plus row 2's
+  "diamond-shaped" (a normal line-end hyphen).
+- Source issues, kept: row 2 "opposites.directional" and "human bod"; row 3 heading joined into a bullet and a
+  "460 × 300" string; row 11 a bullet ending in ","; row 23 "Microminererals".
+- Layout points worth a look:
+  - row 31: a small diagram;
+  - row 38: a heading left at a page bottom, above its table;
+  - row 39: ion signs breaking in narrow table cells, and one bullet alone on the last page;
+  - row 57: a flowchart split across pages.
+- Gates: compare `_build/before_bscn_100_20261124.json` → `after_…`: nothing lost. 1,709 new files (runs 5–8);
+  changed: the database and the token.
+
+## B.Sc.-style Google Docs from the app (New notes + Sheet automation); 5 "Bsc Nursing Notes" rows made — 24 November 2026
+
+The user reported that B.Sc.-style notes "were not made directly from the app", and that Sheet automation had no
+option for them either. Both were true: the 14 Nursing Docs of 16–17 Nov were made by `_build/` scripts.
+They then gave the sheet ("Notes Testing") and asked for 5 notes first, then the app. Their words: "the doc file
+content doesn't miss, that was already a final notes, I have to just design it like you did for B.Sc. Nursing".
+
+**The 5 notes** (paid, Gemini 3.7, no spend cap; ₹13.73 in all)
+- The sheet has a new tab, **"Bsc Nursing Notes"** (gid 689523849, rows 2–879).
+  - Its links are plain hyperlinks; Sheet1 used smart chips.
+  - Every source Doc there has **one tab**.
+- Free preflight of rows 2–30 (`_build/nursing_bscn_batch_20261124.py preflight`):
+  - rows 9, 12, 14 and 15 have exactly the content of Docs already made from Sheet1;
+  - rows 2–8, 10, 11 and 13 are the Sheet1 units merged into one long tab (row 3: ~2,200 paragraphs, ~120 pages);
+  - rows 16, 17, 18, 20 and 21 are the first topics never made, so those were made.
+- Results:
+
+  | Row | Topic | Pages | Quality | ₹ |
+  |---|---|---|---|---|
+  | 16 | Clinical Enzymology | 13 | passed | 3.57 |
+  | 17 | Introduction to Nutrition | 24 | reviewer misread "ofthe" (the PDF text and source have "of the") | 4.60 |
+  | 18 | Carbohydrates & Energy | 9 | passed | 1.97 |
+  | 20 | Proteins | 8 | passed | 1.79 |
+  | 21 | Fats | 8 | passed | 1.80 |
+
+  - All rows: word-for-word check OK, watermark and logo on every page, link in column P, editable by anyone at pw.live.
+  - Summary file: `output/gdoc/bscn_batch_20261124.json`.
+- **Lesson:** the batch shared one Google client across threads. httplib2 is not thread-safe, and sharing rows 20–21
+  failed with an SSL record-layer error; they were finished one at a time.
+  - The app's maker now gives every thread its own clients (`gdoc_make.Google`).
+
+**In the app now** (new note type `typeset_gdoc`, "Google Doc with tabs (B.Sc. style)", Gemini 3.7 only)
+- `note_studio/typeset/gdoc_make.py`: the make script's steps as a library.
+  - Steps: read the source, AI formatting per tab, copy the template, write, verify, last-page fixes, watermark/logo
+    check, quality, optional domain sharing.
+  - The template record is `~/.note_studio/gdoc/template.json`, seeded with the 34-tab template.
+  - Plain-words `GdocError`; a Doc left half-written by an error is put in the bin.
+- `note_studio/gdoc_sheet.py`: reads a tab's rows (hyperlink, chip, linked text or plain link) and writes a link.
+  - It never writes over a filled cell or into a row whose link changed.
+  - A missing "Google Doc (B.Sc. style)" column is added only if `sheets_bridge.columns.Layout` reads the tab the same.
+- `note_studio/gdoc_service.py`:
+  - New notes: paste Google Doc links (one Notes-lane run each, source `gdoc`; Try again works).
+  - Sheet runs: queue kind `gdoc_sheet` in the Sheets lane; 3 rows at a time; one run with a row table;
+    Stop after these rows.
+- Pages:
+  - New notes asks for "Google Doc links" for this type.
+  - Runs shows "Open the Google Doc".
+  - Sheet automation has a "Google Docs from a sheet (B.Sc. style)" card: Check rows (free), Make Google Docs.
+  - Settings → Categories has "Offer Google Docs" for B.Sc.-style categories (`.bak` first).
+  - Tour `2026-11-24-gdoc-bsc`; guides for New notes, Sheet automation and Settings.
+- Free real check, read-only: the app code read the real tab (column P; rows 16–21 done) and read the Vitamins source.
+
+**Tests and gates**
+- Tests: 421 passed, 19 skipped (404 + `tests/test_gdoc_app.py` 17). `test_note_types` lists the new ready type.
+- `data_guard` compare (`_build/before_nursing_5_20261124.json` → `after_…`): nothing lost, no original touched.
+  The only change is the Google token refresh.
+- `drift` says STOP on this Mac only because the originals (`~/Downloads/shortnotes-core` …) are not here.
+  `git diff HEAD -- engines/` is empty.
+
+**Open**
+- Rows 2–8, 10, 11 and 13: remake them from the merged one-tab sources, and if so, split them into one tab per topic?
+  It is the user's call. One ~120-page tab is a large single formatting/quality call.
+- **No Settings step any more** (after the install, the user asked "why it was not directly on sheet automation page").
+  - The card said "No category makes Google Docs yet": this Mac had no Nursing category, and a category had to switch
+    Google Docs on in Settings first.
+  - Nursing was added to this Mac's data the way the Settings form does (`category_admin.add`): 30 subjects from the
+    "Bsc Nursing Notes" tab, English/Hindi/Hinglish, both B.Sc. types. The running app showed the card at once.
+  - Code: `categories.gdoc_offered()` / `type_ids()`. A category whose B.Sc.-style notes carry the PW logo (Nursing,
+    any category added from Settings) offers Google Docs by itself; Settings can switch it off (`"offer_gdoc": false`).
+  - The built-in B.Sc. Wallah keeps its unbranded look until switched on, since the Doc template carries the PW watermark.
+  - Sheet automation has a "Google Docs from a sheet (B.Sc. style)" button at the top. Tests: 421 passed, 19 skipped.
+  - Pushed for the Windows build (`c6a9efb`).
+  - Rebuilt and reinstalled on the Mac at the user's request ("yes rebuild and reinstall it"):
+    - The earlier build was kept as `dist/NoteCraft-20261124a.{app,dmg}`.
+    - New `dist/NoteCraft.dmg`: 1,350,575,867 bytes, SHA-256 `aabac36627138434b3c32ecf1a1ba3fdf3963d9a66e9a12d6cd59b75a4911340`.
+      Log: `_build/build_macos_20261124b.log`.
+    - Claude quit the idle NoteCraft it had opened itself (PID 75023).
+    - Backups: `note_studio-before-install-20261124-214648.db` (ok, 4 runs), its categories, and the replaced app
+      `NoteCraft-installed-20261124a.app` in `~/NoteStudio_backups/`.
+    - The installed app is identical to the build; PACKAGE_OK; reopened. The live pages show the top button,
+      Nursing in the card, and the Google Doc type on New notes.
+    - `data_guard` compare: nothing lost. New: the Nursing pack and `gdoc/template.json`; changed: the database and token.
+- Template Doc: shared with PW as viewer on 24 Nov, so other installs can copy it.
+- **Installed on the Mac (same evening, the user said "yes install it and share the template with pw.live"):**
+  - The user quit the old app; it was idle.
+  - Backups in `~/NoteStudio_backups/`: `note_studio-before-install-20261124-210308.db` (integrity ok, 4 runs),
+    `categories-before-install-…`, and the old app `NoteCraft-installed-before-20261124.app`.
+  - `ditto` of `dist/NoteCraft.app` → `/Applications/NoteCraft.app`; `diff -rq` shows it identical; PACKAGE_OK.
+  - Opened; port 3100 serves the new card, switch and guide; still 4 runs.
+  - `data_guard` compare: nothing lost. Changed: `note_studio.db` (app start) and the token; new: `gdoc/template.json`.
+- **Template shared:** the domain is now a viewer (link only, not discoverable). Google lists it under PW's primary
+  domain `physicswallah.org`, which covers pw.live accounts.
+  - So `share_with_domain`'s "already editable" check, which compares with "pw.live", never matches: it re-creates
+    the permission, which is harmless.
+
+**Mac build** (the user asked "build the app")
+- The previous build was kept as `dist/NoteCraft-before-20261124.{app,dmg}`.
+- `packaging/build_macos.py --dmg` gave `dist/NoteCraft.app` (PACKAGE_OK) and `dist/NoteCraft.dmg`:
+  1,353,318,287 bytes, SHA-256 `0156c5ae6b857c289fa3fda9eb3123f9ff7419aed280910073cbdca93e4499e3`.
+  Log: `_build/build_macos_20261124.log`.
+- The bundled runtime, run on a scratch data folder, showed the new New notes page, Sheet automation card and
+  Settings switch (PACKAGED_PAGES_OK).
+- The version label is unchanged; only the Windows builder bumps it.
+- Committed and pushed to `codex/macos-windows-compatibility` so the user can build the Windows installer.
+
+## GitHub update on Windows; QBG One's Google sign-in; 2026.11.20.1 built and installed — 20 November 2026
+
+**What the user asked (Windows PC):**
+- Check the GitHub update, test it, fix the reported issues, then build and install.
+- Mid-way: "leave UPSC part and keep everything same from the github".
+- After seeing Google's "hasn't verified this app" page (developer pkeducation511@gmail.com): use QBG One's login credential and remove the old one.
+
+**Merged:**
+- Local `main` fast-forwarded to `origin/codex/macos-windows-compatibility` @ `19a087d` (PR #1, 26 commits).
+- The fixes below are uncommitted. Nothing committed or pushed.
+- GitHub CI never ran the last commits: the account's billing/spending limit blocked the jobs.
+
+**Sign-in: QBG One's Google client, the old one removed**
+- Old: `short-notes-automation` (`1036568197198-…`, Desktop), taken from `shortnotes-core/client_secret.json`. It is the unverified app.
+- New: QBG One's Web client (`195954488363-…`, callback `http://127.0.0.1:8765/auth/google/callback`). It is the same project the Mac NoteCraft signs in with.
+- On this PC it was built from QBG One's installed `deployment.json` and saved through `google_registration.save` to `~/.note_studio/google-client.json` (DPAPI). Script: scratch `use_qbg_registration.py`; no plaintext copy kept.
+- `old_app.environment` and `signin.registration_ready` no longer fall back to the Short Notes original's registration. That file itself is untouched.
+- The builder carries `paths.signin_registration()`. It decrypts the protected file, accepts Web registrations, and takes `--registration FILE`. The installed `deployment/client_secret.json` is now QBG's.
+- The old saved login in the shared `~/.shortnotes_bridge/tokens/89bee3….json` is kept, because the old Short Notes exe uses it.
+  - NoteCraft ignores it (`_load_cached` client mismatch).
+  - A new sign-in is saved beside it as `89bee3….protected.json` (DPAPI).
+  - Every user signs in once after this update; the tour says so.
+
+**Other fixes:**
+- **Google registration from the app.** `note_studio/google_registration.py` adds `POST /settings/signin/registration` and a file chooser on the sign-in card (Settings and `/signin`). It refuses tokens and non-Google endpoints and keeps a `.bak`. Sign-in uses the file without a restart. `scripts/configure_google.py` uses the same checks.
+- **`Start NoteCraft.bat`:** uses `.venv` if present, else a Python that already imports fastapi/uvicorn/jinja2 (this PC), else runs setup. Checked with a stand-in app: no install on this PC.
+- **Kit 2026-11-18 timeouts (kit file untouched):**
+  - Short Notes' `pw_openai` keeps its 30 s–15 min GPT limits, through a context variable on a once-wrapped `pw_access._post`.
+  - PW Books' `ai_client.kit_call` does the same for its default 120 s and the `model_router` 20 s probe.
+- **PW Books stand-alone app:** `app.py` sign-out clears `_sessions`; diagnostics read `PROXY_BASE_URL`.
+- **Engine tests moved to the new kit's contract:** PW Books `test_pw_kit_contract.py` and `test_auth_refresh.py`, Short Notes `test_sheets_bridge.py`. The new `ENGINE_COPIES` entries each give a reason.
+- **Small fixes:**
+  - `whats_new.js`: `"use strict"` is the first statement again.
+  - `setup.py --dev` installs `requirements-browser.txt`.
+  - `test_macos_credentials` no longer flakes on the conftest home folder.
+  - Tour `2026-11-20-signin-first`; `/signin` and `/settings` guides; CROSS_PLATFORM note.
+
+**Left exactly as on GitHub (user): `engines/upsc` and `engines/notes_qc`.**
+- With the new kit, 4 UPSC engine tests fail:
+  - 3 in `test_auth_session` read `pw_access._session`;
+  - `test_robustness_fixes` timeout test.
+- Their stand-alone apps' `proxy_session._seed` would raise AttributeError: Streamlit sign-in, and QC `run_cli --session`.
+- NoteCraft's `engine_main` path does not use any of these.
+
+**Tests** (logs `_build/github_update_20261120_*`):
+
+| Suite | Result | vs `main` |
+|---|---|---|
+| NoteCraft | 434 passed, 5 skipped | — |
+| Short Notes | 3 failed | same 3 as `main` |
+| PW Books | 5 failed | same 5 as `main` |
+| notes_qc | 219 passed | — |
+| UPSC (its own `.venv`) | 4 failed | above |
+
+The UPSC practice-builder and DPP-upload failures seen once are order/data dependent and identical on `main`.
+
+**Gates:**
+- Snapshots: `before_github_update_20261120` → `after_github_update_20261120` → `after_install_20261120`.
+- Nothing lost, no original touched.
+- Changed: `note_studio.db` and the shared token `89bee3…`, both refreshed by the installed app at start.
+- New: `google-client.json`.
+- Drift passes with the approved PW Books reference (`_build/github_update_20261120_drift_gate.py`; installed copy 81/81 against the record).
+
+**Build** (`--without upsc --without pw_books --keep 1000 --keep-package`, no upload):
+- `dist/team/2026.11.20.1-noupsc-nopwbooks/NoteCraft_Setup_NoUPSC_NoPWBooks_2026.11.20.1.exe`, 195,025,875 bytes.
+- SHA-256 `3a9112eae2fd8657d296f93c81224dfab30dcf99cccd177fa448e84d814e3147`.
+- Staged: `_build/2026.11.20.1-noupsc-nopwbooks-cb2c4h0j`.
+- All builder checks passed: imports 50 + 48, clean package, `--check` with 13 pages, QC mock run.
+
+**Install** (`_build/install_update_20261120.py`):
+1. Backup of 36 runs and 251 files; idle confirmed.
+2. Launcher 15148 closed through its own Quit (WM_CLOSE).
+3. Silent installer 13:36:44–13:37:45, exit 0, no restart.
+4. Restarted: launcher 21708, server 21312, :3100, version 2026.11.20.1.
+5. Checks:
+   - 323/323 app files identical to staging;
+   - 12 pages 200;
+   - `/signin` button enabled;
+   - history tables identical; only `update_checked` changed.
+
+**Not done (needs the user):**
+- A real Google sign-in with the new client on Windows (works on the Mac).
+- Commit/push to PR #1.
+- Uploading the installer to the release folder.
+
+## All 14 Nursing Google Docs made, shared with PW, last-page fixes — night of 16–17 November 2026
+
+**Where things stand**
+- All 14 rows of "Notes Testing" (rows 2–15) have their Doc in column P "Google Doc (B.Sc. style)". Totals: 115 tabs, 994 pages.
+- Every tab's exported PDF shows the PW watermark and the header logo on every page.
+- The quality check passed 103 of 115 tabs. The other 12 were checked by hand:
+  - Source issues, kept exactly because content is locked:
+    - UNIT-1 "produce", "human bod";
+    - UNIT-2 "Respiratory bronchioles" has no bullet in the source, and the heading "Mechanism of Airflow…" is joined into a bullet in the source;
+    - UNIT-3 "Sublingual papill";
+    - UNIT-4 "Reply NEXT for .";
+    - Unit 9: a missing ")";
+    - Unit 10: a bullet ends with ",".
+  - Reviewer misreads (the PDF text and the source have the space):
+    - "ofthe";
+    - "Attachmentfor";
+    - "Wallthickness";
+    - "Coat(".
+
+**Sharing**
+- The user asked that anyone at Physics Wallah can edit.
+- `_build/nursing_share_20261116.py` adds a Drive domain permission: pw.live, writer, not discoverable.
+- The batch's `finish` now does this after writing the sheet link.
+- Report: `output/gdoc/sharing_20261116.json`.
+
+**Edit guard**
+- Uses Drive revisions (`make.edited_since`), not modifiedTime. Sharing bumps modifiedTime, which made the first fix run skip every note.
+
+**Fixes after the batch** (formatting only; each was tested on throwaway Drive copies first)
+- **Carbohydrates "CₙH₂ₙOₙ".** Lato has no ₙ or ₘ. `glyph_styles` sets characters missing from Lato in Noto Sans.
+- **Blank last page** (UNIT-4 tab 10, UNIT-5 tab 1, Unit 9 tab 1).
+  - Cause: the page was full to the footer, so Google's required last empty paragraph started a page of its own, even at 1 pt.
+  - Text ending: `end_requests` now joins that paragraph to the last text paragraph. Google keeps the text paragraph's style, bullet and spacing.
+  - Table ending: `full_page_requests` removes the first of a doubled spacer above the last table (Google refuses to delete the spacer touching the table), or shrinks a single spacer to 1 pt.
+- **Last page holding only a table's last row or a box's last line** (UNIT-1 tab 9, UNIT-2 tab 13, UNIT-3 tab 10, Unit-6 tab 5).
+  - `last_table_break_requests` sets pageBreakBefore on the heading above that table, or on the spacer above a box.
+  - `make.fix_last_page` keeps the break only if no page is added, the last page is no longer a sliver (`last_page_nearly_empty`, under 5% of the page) and the page it left stays at least half full (`page_fill`). Otherwise it undoes the break.
+- **Both last-page fixes now run automatically** in `make.quality_all` (`result["blank_last_page"]`).
+  - `_build/nursing_pages_20261117.py` applies them to Docs already made.
+  - Logs: `_build/nursing_fix_20261116.log`, `_build/nursing_pages_20261117*.log`.
+- **Re-check script.**
+  - It removes `tab_reviewed.pdf` once used. A stale one from before UNIT-1's logo rebuild made all 12 UNIT-1 tabs be reviewed again (₹11.83).
+  - It now re-checks tabs whose earlier check did not finish (UNIT-1 tab 7 lost the network).
+
+**Cost**
+- Notes as made: ₹261.92.
+- Tonight's fixes and re-checks: ₹21.38 (₹13.30 + ₹5.09 + ₹2.99).
+
+**Gates, tests and what is not done**
+- Gates: `data_guard` snapshot `_build/after_nursing_batch_20261117.json` against `before_nursing_gdoc_20261116.json`. Nothing lost; no original touched. Note Studio's own database and sheet token changed. Drift is clean.
+- Tests: `test_typeset_gdoc.py` has 32; the full suite has 404 passed, 19 skipped.
+- Not done, waiting for the user's go: the note type and Automation page in the app, a `whats_new` tour, and a commit.
+
+## PW watermark on every Nursing Google Doc (template) — 16 November 2026 (evening)
+
+The user asked for the NEET/JEE PW watermark in every note, as the default for all future runs.
+
+- **Google limits.** The Docs API cannot add a watermark or copy a tab (live description, revision 20261109:
+  only add, delete and rename tabs). A Word file with the faded PW logo in its header converts into a native
+  Docs watermark, but only on that one tab. A tab added through the API has none, and re-importing a Word
+  file replaces the whole Doc.
+- **What survives (scratch Docs):** the watermark stays through B.Sc. page setup, our header bar written
+  into that tab's header, the footer, content, renaming, copying the Doc and deleting other tabs.
+- **Design: every note is a copy of a template whose tabs all carry the watermark.**
+  - `gdoc_writer.make_template` uses the engine's own `notes_doc.faded_logo` at the
+    `pdf_branding.watermark_opacity()` strength, 124 mm, centred.
+  - The person duplicates the template's first tab once in Google Docs (tab menu > Duplicate).
+  - `create_from_template` copies the template, deletes unused tabs and renames the rest. A note that needs
+    more tabs than the template has stops before writing and says how many to add.
+  - `header_footer` now empties and reuses an existing header and footer, never deleting them, because
+    the watermark goes with the header.
+  - `has_watermark` checks every exported page; the quality step records it per tab (`result["watermark"]`).
+- **Template:** "NoteCraft – Nursing notes template (PW watermark)",
+  https://docs.google.com/document/d/1VOEMzskaheh-nPBz7e7oRFIboLkdSb3q20zJQbvgVek/edit
+  (`output/gdoc/template.json`). It has 1 tab, checked to carry the watermark.
+- **Waiting for the user:** duplicate the template's tab up to 30 tabs. Then run
+  `make.py --check-template` and `make.py --new-doc` (formatting is cached; the quality check about ₹15),
+  run `sheet_link.py`, which replaces P2 with the new Doc's link, and bin the old UNIT-1 Doc, which has no
+  watermark.
+- Tests: `test_typeset_gdoc.py` has 25.
+- **Update, same evening.** The user duplicated that template to 34 tabs, but rebuilding UNIT-1 from it lost
+  the watermark twice. Scratch copies showed two Google behaviours:
+  1. A footer created while the header is empty drops the tab's watermark; the header must be written first.
+  2. Any picture inserted into the header through the API drops the watermark.
+
+  The user wants both the corner logo and the watermark. A converted Word header keeps both, so
+  **template v2** builds the header bar (labels, navy rule, PW logo), the footer (labels and a live PAGE
+  number) and the watermark into the Word file (`watermark_word_file(branding)`). Notes from a branded
+  template never touch the header or footer (`template.json` `"branded": true`).
+  - Template v2: https://docs.google.com/document/d/1rzEPDvwy1hiDU77yvalRZ6K6nKPczesnmcTMk9bkTKk/edit
+  - Checked on scratch copies: watermark, logo and page number survive page setup, content, copy and tab deletion.
+  - v1 (34 tabs, no logo) is kept as `output/gdoc/template_v1_no_logo.json` until v2 is duplicated.
+  - Writer guards for unbranded templates: header written before the footer; no header picture when watermarked.
+  - The title clears the bottom border that Word's "Title" style brings.
+  - `has_header_logo` checks the logo on every page.
+- **Superseded later that night: no second duplication needed.** The user objected to duplicating again,
+  saying NEET/JEE/Foundation get the logo and watermark automatically. More scratch tests found that the
+  user's existing 34-tab template (v1) can carry both, written by the writer, if:
+  1. the logo goes into the header bar's right cell in its own step, after the bar exists;
+  2. the header is written before the footer is created;
+  3. the template header's paragraphs are never deleted. Duplicated tabs' headers hold two empty
+     paragraphs; deleting the first drops the watermark.
+
+  `_segment` now removes only an earlier bar table. Template v2 (one tab) was binned; template.json is v1
+  again (`branded: false`). Reads now retry on 429 too (`_get`), and `_execute` waits up to about 10 minutes.
+- **Batch (user: "create all tonight"):** `_build/nursing_batch_20261116.py`.
+  - `preflight` is free. All 14 sheet rows passed: up to 20 tabs; nothing that cannot be copied.
+  - `run` makes notes 3 at a time with the make script (`--source-id/--out-name`) and writes column P only
+    after the read-back, watermark and header-logo checks pass on every page.
+  - Summary: `output/gdoc/batch_20261116.json`; logs: `_build/batch_20261116_*.log`.
+  - The Lipids canary showed the paragraph-deletion problem; that Doc and the logo-less UNIT-1 Doc were binned.
+- Tests: 27 in `test_typeset_gdoc.py`; full suite 399 passed, 19 skipped.
+
+## Nursing Google Doc: closer to the B.Sc. reference, content strictly the source's — 16 November 2026 (later)
+
+The user shared `Lec-14.pdf` (B.Sc. Wallah reference) and `UNIT - 2 Notes.pdf` and asked for more format
+improvement, then for a rewrite of the UNIT-1 output. They added: "content must be similar to the reference
+doc, only formatting should be implemented".
+
+- **`gdoc_writer.plan()`** decides the presentation; words are never changed.
+  - Title and kicker: the tab's first heading becomes the centred navy title; a short line before it
+    (the course line) becomes a small grey kicker.
+  - Labelled boxes: a source label ("Definition:"), or a short subheading leading straight into a box,
+    moves into the box's title bar. This also fixes a heading left alone at the bottom of a page,
+    because Google never keeps a paragraph with a table that follows it.
+  - Key sections: "Important Points", "Key Points" and "Definition" sections become boxes with real
+    bullets.
+  - **No template labels.** A box without a source label has no bar. "Note" and "Key Concept" were
+    briefly added and then removed at the user's request.
+  - Key terms: bold inside a sentence is navy; a bold lead label stays black; headings lose the source
+    underline.
+  - Formulas: simple `$...$` notation shows with real superscripts and subscripts ($Ca^{2+}$ → Ca²⁺).
+    Prices like `$5` are left alone.
+  - Tables: booktabs; short columns centred; the header row repeats on each page.
+  - Header and footer: split 1×2 bars, with the PW logo on the right of the header.
+- **Box layout:** one cell. The bar is the first paragraph, shaded, with side borders in the bar colour
+  (Google shades only between indents), and set to keep with the next paragraph.
+  - Scratch Docs showed a two-row box leaving its title alone at the bottom of a page; the one-cell box never did.
+  - Tables and boxes go into a fresh, unindented paragraph, because Google indents a new table like its
+    host paragraph (a following list item pushed a box inwards).
+  - The empty paragraph after a tab's last table is made 1 pt, because it caused a blank last page.
+- **verify is strict:** besides the word-for-word source check, it rejects anything added except a list
+  item's own number or bullet.
+- **UNIT-1, same Doc and link** (rewritten in place; Drive modifiedTime checked first):
+  - all 12 tabs pass the read-back check;
+  - quality: 9 tabs passed. Tabs 4 and 7 have only "ofthe" misreads (the source and the PDF text have
+    "of the"); tab 11 has the source typo "human bod".
+  - `_build/nursing_unit1_20261116_recheck.py` re-reviews only tabs whose pages changed, compared pixel
+    for pixel with the reviewed PDF (`tab_reviewed.pdf`).
+- **Cost for UNIT-1 including all improvement passes: ₹66.11.**
+  - Formatting: ₹14.43, once; it is cached.
+  - Quality: ₹14.09 + ₹15.07 + ₹1.54 + ₹15.08 + ₹5.90.
+  - A fresh unit should be about ₹29: one formatting pass and one quality pass.
+- **Tests:** `test_typeset_gdoc.py` has 23 tests. Full suite: 395 passed, 19 skipped.
+- **Gates:** compare with the session baseline: nothing lost, no original touched.
+  - Changed: the Google token (refresh), and `note_studio.db`, through the running installed app's own
+    `update_checked` at 16:27:08. No script of this session ran then; integrity OK.
+  - Drift against HEAD: 0 changes. Nothing committed or built.
+
+## Nursing notes as editable Google Docs with tabs (B.Sc. style): first unit made — 16 November 2026
+
+The user asked for Nursing notes as editable Google Docs, one tab per topic, in the B.Sc. look, made from the
+sheet. They approved one paid note (UNIT-1) using Gemini 3.7 only (3.6 does not work), with no AI spend limit.
+Docs must belong to their own account (prashant.kumar15@pw.live, which is NoteCraft's sign-in on this Mac).
+
+- **Why a new writer:** uploading a .docx with conversion (`engines/shortnotes/sheets_bridge/notes_doc.py`)
+  makes a single-tab Doc, so tabs need the Google Docs API. The user enabled the Docs API in the sign-in's
+  Cloud project 195954488363. The existing Drive scope covers it, so nobody signs in again.
+- **`note_studio/typeset/gdoc_source.py`:** reads a tabbed Google Doc literally, one locked source per tab,
+  in word_source's shape. It keeps every paragraph, list item (level, numbering), table (merges), 1×1 table
+  (as a box) and picture (inline and wrapped). The source's bold/italic/underline/links are kept as spans.
+  Layout tables holding pictures are laid out in reading order. An equation, a drawing, a footnote or a
+  date chip fails before any AI call.
+- **`note_studio/typeset/gdoc_writer.py`:** writes one tab per topic.
+  - Each tab is built by inserting its blocks in reverse at index 1, so every range is exact.
+  - B.Sc. look from `render.py`: A4, the B.Sc. margins and faint-blue page, Lato, TITLE/HEADING_1/HEADING_2,
+    native lists, booktabs-like tables, boxes as one-cell tables (frame colour, tint, 3 pt left rule),
+    centred pictures, and a per-tab header ("Nursing | Nursing Notes", navy rule, PW logo) and footer.
+  - A numbered list split by other content gets its source numbers as text, because Google would restart
+    the numbers of each part.
+  - Local pictures (the PW logo) reach Google through a temporary converted Doc's own picture links, so
+    nothing is shared publicly. The temporary Doc is binned afterwards.
+  - `read_back` and `verify` prove every tab word for word against the source.
+  - Retries on 429/5xx; `clear_tab` allows an in-place rewrite.
+- **Google facts learnt:**
+  - Setting a paragraph's named style resets its runs' text style, so paragraph style must come first.
+  - `/document/d/<id>/export?tab=t.0` gives 400; `/document/export?id=<id>&tab=<tab>` exports exactly that tab.
+  - A plain request to a picture's contentUri never connects from this Mac; the signed-in request takes 1–2 s.
+  - Per-account limits apply to PDF exports (429).
+- **AI:** `word_source.style` unchanged (appearance only, words locked), 4 tabs at a time;
+  `source_quality.review` runs on each tab's PDF export, 4 at a time.
+- **Made:** source "UNIT -1 A&P" (Doc 1U-3hlO2rnFC6HfB9MNAdOR5V5SAckV3yzkVfBQAR7CQ; 12 tabs, 144 pictures).
+  - Output: "UNIT -1 A&P – Nursing Notes (B.Sc. style)",
+    https://docs.google.com/document/d/16tlGMyIzKDxAIS_fLTHtz0JvNrTA9SbCChfKdhrdtkM/edit
+  - Read-back: all 12 tabs OK.
+  - Cost: ₹14.43 formatting (12 calls) + ₹14.09 final quality (12 calls, 138 pages) = **₹28.52**.
+  - Quality: 6 tabs passed. The real findings are all in the source and were kept: raw `$HCl$`, `$T_3, T_4$`,
+    `$Ca^{2+}$`, "human bod", "The pronator teres produce", an "Elbow bending" label in a source picture.
+    The 9 "missing space" findings are reviewer misreads (spaces checked in the source, the Doc and the PDF text).
+- **Sheet:** "Notes Testing" (1g8hTDHf868PNOWe8A3V3L85PDwla_38sOkg-Cub3GLU), Sheet1.
+  - New column P "Google Doc (B.Sc. style)"; P2 holds the link. The row was found by its Docs smart chip
+    (the sheet links each unit by chip, not hyperlink).
+  - The copied automation's `Layout.from_header` reads the tab identically after the change.
+- **Scripts (gitignored `_build/`):** `nursing_unit1_20261116_make.py`, with `--feature-test` (free scratch
+  Doc, binned) and `--rewrite`, and saving each paid step per tab under `output/gdoc/nursing-unit1/`.
+  Also `nursing_unit1_20261116_sheet_link.py`. Do not rerun the make script just to check: read `result.json`.
+- **Tests:** `tests/test_typeset_gdoc.py` adds 13, including a Docs index simulator for the reverse insertion
+  and spans. Full suite: 384 passed, 19 skipped, 1 failed. The failure,
+  `test_practice::test_a_paid_step_without_sign_in_holds_the_queue`, passes alone (timing).
+- **Gates:** compare `_build/{before,after}_nursing_gdoc_20261116.json`: nothing lost, no original touched;
+  the only data change is the refreshed Google token in `~/.note_studio/sheets/tokens/`. Drift against HEAD:
+  0 changes in all four engine copies.
+- **Not done (waits for the user's go):**
+  - a note type plus a sheet runner that reads chip links, makes rows 2–3 at a time and writes the link back;
+  - Automation page wiring, `whats_new` tour and guide;
+  - rendering the source's raw `$…$` formulas as sub/superscripts.
+
+  Nothing committed or built.
+
+## PW logo and watermark on Nursing (B.Sc.-style) notes; Mac app rebuilt and installed — 4 November 2026
+
+User asked: Nursing notes (B.Sc. template) get the PW logo in the corner and the
+watermark, as NEET/JEE PDFs; then build and install.
+
+- `typeset/render.py`: `Branding.pw_logo`. When on, every page gets the PW logo
+  11 mm in the top-right corner (5 mm in) and the 124 mm faded logo watermark in
+  the centre, under the text. Both are made by the shortnotes engine's own
+  `sheets_bridge/pdf_branding.py` helpers from `engines/shortnotes/assets/watermarks/center-logo.png`,
+  with the same watermark strength (`SHEETS_BRIDGE_WATERMARK_OPACITY`, default 0.10).
+  The header's right label and rule end 6 pt before the logo. Words are
+  unchanged and renders stay byte-identical, so quality receipts can still be reused.
+- Category data decides: `categories.pw_logo(pack)`. `branding.pw_logo` wins; otherwise a
+  category added from Settings (Nursing) has it and a built-in pack (B.Sc. Wallah) does not.
+  Settings → Categories shows "Add/Remove the PW logo" for packs that make
+  `typeset_notes` (POST `/settings/categories/{id}/pw_logo`, `.bak` first).
+- What's-new tour `2026-11-04-nursing-pw-logo`; New notes and Settings guides updated.
+- Tests: new `tests/test_typeset_pw_logo.py` (12); full suite **372 passed, 19 skipped,
+  0 failed** (61 s). Drift gate: engine copies match except the earlier allowed changes.
+- Mac: previous build moved to `dist/NoteCraft-before-20261104.app`; new
+  `dist/NoteCraft.app` built (PACKAGE_OK) and copied to `/Applications/NoteCraft.app`
+  (PACKAGE_OK again from there). The bundled runtime rendered a Nursing PDF with both images.
+  Version label is still the repo's `2026.10.26.1` (only the Windows builder bumps it).
+  Not committed. No Windows installer built.
+
 ## Nursing UNIT-2 completed; NoteCraft 2026.10.30.4 installed — 30 October 2026
 
 Latest explicit user instructions: use the B.Sc. template for Nursing, keep all

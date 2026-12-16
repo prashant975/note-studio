@@ -49,12 +49,14 @@ def _reset():
         pw_auth._MINTED.clear()
         pw_auth._COOKIE_TOKENS.clear()
         pw_auth._LAST_EVENT.clear()
-    pw_access.set_token_provider(None)
     # Clear pw_access's process-wide caches so each test starts cold. The 7-day
     # session pass persists across calls by design, so without this a pass
-    # minted by one test would leak into the next. (The Vertex token cache is
-    # gone — the direct-Vertex path was removed in the kit's Gemini migration.)
-    pw_access._invalidate_session()
+    # minted by one test would leak into the next. pw-app-kit 2026-11-18 keeps
+    # one pass per Google token in _sessions and has no token-provider hook
+    # (set_token_provider) or _invalidate_session: a callable token is resolved
+    # on every call instead.
+    with pw_access._sessions_lock:
+        pw_access._sessions.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -173,33 +175,33 @@ class _FakeResponse:
 
 
 def test_proxy_401_triggers_exactly_one_retry_with_a_fresh_token():
+    """pw-app-kit 2026-11-18: on a 401 the kit asks the provider again (it takes no
+    force= argument) and retries once, so a provider that has renewed its Google
+    token in the meantime gets the call through."""
     _reset()
     seen_tokens = []
-    tokens = iter(["stale-token", "fresh-token"])
-    current = {"value": next(tokens)}
+    tokens = iter(["stale-token", "fresh-token", "fresh-token", "fresh-token"])
 
-    def provider(force=False):
-        if force:
-            current["value"] = next(tokens)
-        return current["value"]
+    def provider():
+        return next(tokens)
 
     def fake_post(url, headers=None, json=None, timeout=None, **kw):
         token = headers["Authorization"].split(" ", 1)[1]
-        # Record only the allowlist calls: the session-pass mint (POST
-        # /api/session) rides the same refresh-on-401 path and is incidental to
-        # what this test asserts (that the allowlist call refreshes and retries).
+        if url.endswith("/api/session"):
+            # No pass: the kit falls back to the Google token itself.
+            return _FakeResponse(401, {"error": "invalid or expired token"})
         if url.endswith("/api/allowlist"):
             seen_tokens.append(token)
         if token == "stale-token":
             return _FakeResponse(401, {"error": "invalid or expired token"})
         return _FakeResponse(200, {"allowed": True})
 
-    original = pw_access.requests.post
-    pw_access.requests.post = fake_post
+    original = pw_access._http_post
+    pw_access._http_post = fake_post
     try:
         status = pw_access.check_allowed_status(provider)
     finally:
-        pw_access.requests.post = original
+        pw_access._http_post = original
 
     assert status == "allowed", "the retry after refresh should succeed"
     assert seen_tokens == ["stale-token", "fresh-token"]
@@ -207,11 +209,13 @@ def test_proxy_401_triggers_exactly_one_retry_with_a_fresh_token():
 
 
 def test_persistent_401_returns_expired_without_looping():
+    """A sign-in the proxy keeps refusing fails closed after one retry. The
+    2026-11-18 kit reports it as 'error' (it has no separate 'expired')."""
     _reset()
     attempts = {"n": 0}
     tokens = iter(["t1", "t2", "t3", "t4", "t5", "t6"])
 
-    def provider(force=False):
+    def provider():
         return next(tokens)
 
     def fake_post(url, headers=None, json=None, timeout=None, **kw):
@@ -220,20 +224,21 @@ def test_persistent_401_returns_expired_without_looping():
             attempts["n"] += 1
         return _FakeResponse(401, {"error": "invalid or expired token"})
 
-    original = pw_access.requests.post
-    pw_access.requests.post = fake_post
+    original = pw_access._http_post
+    pw_access._http_post = fake_post
     try:
         status = pw_access.check_allowed_status(provider)
     finally:
-        pw_access.requests.post = original
+        pw_access._http_post = original
 
-    assert status == "expired"
+    assert status == "error"
     assert attempts["n"] == 2, f"expected exactly 1 retry, got {attempts['n']} allowlist calls"
     print("PASS: a persistent 401 stops after one retry — no infinite loop")
 
 
 def test_no_retry_when_refreshed_token_is_identical():
-    """Retrying with the same rejected token would just buy a second 401."""
+    """pw-app-kit 2026-11-18 retries a 401 once with a freshly minted pass even
+    when the Google token did not change; it must still stop there."""
     _reset()
     attempts = {"n": 0}
 
@@ -243,44 +248,44 @@ def test_no_retry_when_refreshed_token_is_identical():
             attempts["n"] += 1
         return _FakeResponse(401, {})
 
-    original = pw_access.requests.post
-    pw_access.requests.post = fake_post
+    original = pw_access._http_post
+    pw_access._http_post = fake_post
     try:
-        status = pw_access.check_allowed_status(lambda force=False: "same-token")
+        status = pw_access.check_allowed_status(lambda: "same-token")
     finally:
-        pw_access.requests.post = original
+        pw_access._http_post = original
 
-    assert status == "expired"
-    assert attempts["n"] == 1
-    print("PASS: no pointless retry when the token didn't actually change")
+    assert status == "error"
+    assert attempts["n"] == 2
+    print("PASS: an unchanged, refused token is retried at most once")
 
 
 def test_denied_is_not_confused_with_expired():
     _reset()
-    original = pw_access.requests.post
-    pw_access.requests.post = lambda *a, **k: _FakeResponse(403, {})
+    original = pw_access._http_post
+    pw_access._http_post = lambda *a, **k: _FakeResponse(403, {})
     try:
         assert pw_access.check_allowed_status(lambda force=False: "tok") == "denied"
     finally:
-        pw_access.requests.post = original
+        pw_access._http_post = original
 
-    pw_access.requests.post = lambda *a, **k: _FakeResponse(503, {})
+    pw_access._http_post = lambda *a, **k: _FakeResponse(503, {})
     try:
         assert pw_access.check_allowed_status(lambda force=False: "tok") == "error"
     finally:
-        pw_access.requests.post = original
+        pw_access._http_post = original
     print("PASS: denied / unreachable / expired stay distinguishable")
 
 
 def test_check_allowed_still_fails_closed():
     _reset()
     for code in (401, 403, 500):
-        original = pw_access.requests.post
-        pw_access.requests.post = lambda *a, _c=code, **k: _FakeResponse(_c, {})
+        original = pw_access._http_post
+        pw_access._http_post = lambda *a, _c=code, **k: _FakeResponse(_c, {})
         try:
             assert pw_access.check_allowed(lambda force=False: "tok") is False
         finally:
-            pw_access.requests.post = original
+            pw_access._http_post = original
     print("PASS: check_allowed still fails closed on every non-200")
 
 
@@ -399,14 +404,14 @@ def test_scenario_one_hour_later_the_user_is_not_asked_to_log_in_again():
             return _FakeResponse(401, {"error": "invalid or expired token"})
         return _FakeResponse(200, {"allowed": True})
 
-    original = pw_access.requests.post
-    pw_access.requests.post = fake_post
+    original = pw_access._http_post
+    pw_access._http_post = fake_post
     try:
         # Exactly what app.py does when Generate is clicked.
         provider = pw_auth.token_provider_for(EMAIL)
         status = pw_access.check_allowed_status(provider)
     finally:
-        pw_access.requests.post = original
+        pw_access._http_post = original
 
     assert status == "allowed", "the user must NOT be asked to sign in again"
     assert google_calls["n"] == 1, "exactly one silent refresh"

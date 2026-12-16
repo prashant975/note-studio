@@ -3,6 +3,7 @@ and the build's own checks. Nothing is built or installed here."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -84,12 +85,45 @@ def test_the_build_carries_a_registration_and_never_a_token(tmp_path):
     good = tmp_path / "client_secret.json"
     good.write_text(json.dumps(REGISTRATION), encoding="utf-8")
     assert build_installer.registration_only(good) == REGISTRATION
+    # QBG One's Google client is a Web registration with its loopback callback.
+    web = {"web": {**REGISTRATION["installed"], "redirect_uris": ["http://127.0.0.1:8765/auth/google/callback"]}}
+    good.write_text(json.dumps(web), encoding="utf-8")
+    assert build_installer.registration_only(good) == web
     for bad in ({"installed": {**REGISTRATION["installed"], "refresh_token": "1//0abc"}},
-                {"web": REGISTRATION["installed"]}, {"type": "service_account", "private_key": "x"},
+                {"web": {**web["web"], "refresh_token": "1//0abc"}}, {**REGISTRATION, **web},
+                {"type": "service_account", "private_key": "x"},
                 {"installed": {**REGISTRATION["installed"], "client_id": "someone@example.com"}}):
         good.write_text(json.dumps(bad), encoding="utf-8")
         with pytest.raises(ValueError):
             build_installer.registration_only(good)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows account protection (DPAPI)")
+def test_the_build_reads_the_registration_added_in_settings(tmp_path, monkeypatch):
+    """The registration added in Settings is kept protected; the build carries it
+    as the plain registration (never the old Short Notes app's)."""
+    from note_studio import google_registration
+
+    web = {"web": {**REGISTRATION["installed"], "redirect_uris": ["http://127.0.0.1:8765/auth/google/callback"]}}
+    saved = google_registration.save(json.dumps(web).encode("utf-8"))
+    assert saved == paths.signin_registration()
+    assert "not-a-real-secret" not in saved.read_text(encoding="utf-8")
+    assert build_installer.registration_only(saved) == web
+    app = tmp_path / "app"
+    assert build_installer.write_registration(app, saved)["client_id"] == "123-abc.apps.googleusercontent.com"
+    assert json.loads((app / build_installer.REGISTRATION).read_text(encoding="utf-8")) == web
+
+
+def test_the_old_short_notes_registration_is_never_used(tmp_path, monkeypatch):
+    """Sign-in uses the registration added on this computer, else the one an installed
+    NoteCraft carries. The old Short Notes app's (an unverified Google app) is left alone."""
+    original = tmp_path / "shortnotes-core"
+    original.mkdir()
+    (original / "client_secret.json").write_text(json.dumps(REGISTRATION), encoding="utf-8")
+    monkeypatch.setenv("NOTE_STUDIO_SHORTNOTES_ORIGINAL", str(original))
+    monkeypatch.delenv("NOTE_STUDIO_GOOGLE_CLIENT", raising=False)
+    assert "SHEETS_BRIDGE_CLIENT_SECRET" not in old_app.environment("no")
+    assert (original / "client_secret.json").read_text(encoding="utf-8") == json.dumps(REGISTRATION)
 
 
 def test_a_package_carries_only_the_shared_values_it_was_built_with(tmp_path):
@@ -177,3 +211,25 @@ def test_versions_count_the_builds_of_a_day(tmp_path):
     second = build_version.next_release(release)
     assert first["version"].rsplit(".", 1)[1] == "1" and second["version"].rsplit(".", 1)[1] == "2"
     assert json.loads(release.read_text(encoding="utf-8"))["version"] == first["version"]
+
+
+def test_a_mac_build_counts_on_from_the_project_version_and_keeps_its_release_folder(tmp_path):
+    import build_macos
+
+    release = tmp_path / "release.json"
+    prefix = build_version.next_release(release)["version"].rsplit(".", 1)[0]
+    build_version.write_release(release, {"version": prefix + ".3", "updated_at": "x", "releases": "1TeamFolder"})
+    assert build_macos.mac_release(release) | {"updated_at": "x"} == {
+        "version": prefix + ".4", "updated_at": "x", "releases": "1TeamFolder"}
+    build_version.write_release(release, {"version": "2000.1.1.9", "updated_at": "x"})
+    assert build_macos.mac_release(release)["version"] == prefix + ".1"
+    assert "releases" not in build_macos.mac_release(release)
+
+
+def test_the_mac_app_is_told_apart_by_its_own_runtime(tmp_path):
+    from note_studio import version
+
+    resources = tmp_path / "NoteCraft.app" / "Contents" / "Resources"
+    assert version.mac_app(str(resources / "runtime" / "bin" / "python3.13"))
+    assert not version.mac_app(str(resources / "engine-libs" / "upsc" / "python"))
+    assert not version.mac_app(str(tmp_path / "note-studio" / ".venv" / "bin" / "python"))

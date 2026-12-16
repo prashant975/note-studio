@@ -374,9 +374,11 @@ def make_probe(google_token, *, timeout: float = 20.0) -> Probe:
     def probe(model: str) -> float:
         import pw_access  # lazy: bundled top-level module
 
+        from .ai_client import kit_call
+
         start = time.monotonic()
         # Any successful return (even empty/MAX_TOKENS) => the model is serving.
-        pw_access.gemini_generate(google_token, model=model, request=body, timeout=timeout)
+        kit_call(pw_access.gemini_generate, google_token, model=model, request=body, timeout=timeout)
         return time.monotonic() - start
     return probe
 

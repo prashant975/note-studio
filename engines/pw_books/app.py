@@ -166,7 +166,9 @@ def _clear_local_auth_state(email: str = "", *, forget_refresh_token: bool = Tru
     # pw_access, NOT in st.session_state — without this, everything below
     # clears the Google side while the next user of this machine keeps riding
     # the previous identity's pass (allowlist + usage rows included).
-    pw_access._invalidate_session()
+    # pw-app-kit 2026-11-18 keeps one pass per Google token, in _sessions.
+    with pw_access._sessions_lock:
+        pw_access._sessions.clear()
     if forget_refresh_token and email:
         pw_auth.forget_user(email)
 
@@ -440,7 +442,7 @@ def _render_auth_debug_panel(*, expanded: bool = False) -> None:
                 "refresh_attempted": status["last_proxy_refreshed"],
                 "retry_after_401": status["last_proxy_retried"],
                 "login_hook_installed": PW_REFRESH_HOOK_OK,
-                "proxy_base_url": pw_access.proxy_base_url(),
+                "proxy_base_url": pw_access.PROXY_BASE_URL,
                 "session_days": SESSION_TIMEOUT_DAYS,
                 "session_seconds_remaining": _session_seconds_remaining(),
                 "configured_origin": _configured_origin(),

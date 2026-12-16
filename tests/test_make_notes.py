@@ -157,3 +157,113 @@ def test_make_again_adds_the_same_lecture_to_the_queue(client, fake_model, lectu
     assert job_queue.wait_idle(120)
     second = _runs()[1]
     assert second["state"] == "complete" and second["title"] == first["title"]
+
+
+# ------------------------------------------------------------- one note from several PDFs (9 Dec 2026)
+def _lecture(words: str, pages: int = 1) -> bytes:
+    import fitz
+
+    with fitz.open() as pdf:
+        for n in range(pages):
+            pdf.new_page().insert_text((72, 72), f"{words} - page {n + 1}")
+        return pdf.tobytes()
+
+
+def _queued() -> list[dict]:
+    return job_queue.entries()
+
+
+def _joined(entry: dict) -> tuple[str, int, list[str]]:
+    import fitz
+
+    (path,) = job_queue.files(entry)
+    with fitz.open(path) as pdf:
+        return path.name, pdf.page_count, [title for _level, title, _page in pdf.get_toc()]
+
+
+def test_the_form_offers_one_note_from_all_the_pdfs(client):
+    page = client.get("/new?category=neet_jee&type=concise_handdrawn").text
+    assert "Make one note from all these PDFs" in page and 'name="combined_name"' in page and ".zip" in page
+
+
+def test_ticked_pdfs_become_one_note_joined_in_the_order_of_their_names(client):
+    job_queue.hold("paused")                                   # nothing starts
+    response = _post(client, [("Lecture 10.pdf", _lecture("ten", 2)), ("Lecture 2.pdf", _lecture("two", 3))],
+                     combine="on", combined_name="Chapter 5 - Electrostatics")
+    assert response.status_code == 303 and "one%20note%20made%20from%202%20PDFs" in response.headers["location"]
+    (entry,) = _queued()
+    assert entry["title"] == "Chapter 5 - Electrostatics"
+    assert entry["payload"]["joined_from"] == ["Lecture 2.pdf", "Lecture 10.pdf"]
+    assert _joined(entry) == ("Chapter 5 - Electrostatics.pdf", 5, ["Lecture 2", "Lecture 10"])
+
+
+def test_without_a_name_the_one_note_is_named_after_its_first_pdf(client):
+    job_queue.hold("paused")
+    _post(client, [("Lecture 3.pdf", _lecture("three")), ("Lecture 1.pdf", _lecture("one")),
+                   ("Lecture 2.pdf", _lecture("two"))], combine="on")
+    (entry,) = _queued()
+    assert entry["title"] == "Lecture 1 and 2 more"
+    assert _joined(entry)[1:] == (3, ["Lecture 1", "Lecture 2", "Lecture 3"])
+
+
+def test_a_zip_of_pdfs_is_opened_and_joined_into_one_note(client):
+    import io
+    import zipfile
+
+    job_queue.hold("paused")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("Chapter 5/Lecture 10.pdf", _lecture("ten"))
+        archive.writestr("Chapter 5/Lecture 2.pdf", _lecture("two"))
+        archive.writestr("__MACOSX/Chapter 5/._Lecture 2.pdf", b"mac")
+        archive.writestr("Chapter 5/readme.txt", b"left out")
+    response = client.post("/new", data={**FORM, "combine": "on"}, follow_redirects=False,
+                           files=[("files", ("Chapter 5.zip", out.getvalue(), "application/zip"))])
+    assert response.status_code == 303
+    (entry,) = _queued()
+    assert _joined(entry)[1:] == (2, ["Lecture 2", "Lecture 10"])
+
+
+def test_one_ticked_pdf_is_an_ordinary_note(client, lecture_pdf):
+    job_queue.hold("paused")
+    _post(client, [("Lecture 1.pdf", lecture_pdf)], combine="on")
+    (entry,) = _queued()
+    assert entry["title"] == "Lecture 1" and "joined_from" not in entry["payload"]
+
+
+@pytest.mark.parametrize("files, changes, words", [
+    ([("Lecture 1.pdf", b"%PDF-1.4 one"), ("slides.pptx", b"PK\x03\x04 deck")], {"combine": "on"},
+     "slides.pptx is not a PDF. To make one note, add PDFs only"),
+    ([("A.pdf", b"%PDF-1.4 same"), ("B.pdf", b"%PDF-1.4 same")], {"combine": "on"}, "A.pdf and B.pdf are the same file"),
+    ([("Chapter.zip", b"PK\x03\x04")], {}, "Chapter.zip is a ZIP. Tick Make one note from all these PDFs"),
+])
+def test_one_note_problems_are_said_in_plain_words(client, files, changes, words):
+    response = _post(client, files, **changes)
+    assert response.status_code == 400 and words in response.text and "Traceback" not in response.text
+    assert db.query("SELECT COUNT(*) AS n FROM job_queue")[0]["n"] == 0
+    if changes.get("combine"):
+        assert "data-ordered" in response.text                  # the box stays ticked, the list in join order
+
+
+def test_the_same_one_note_request_twice_is_added_once(client):
+    job_queue.hold("paused")
+    pdfs = [("Lecture 1.pdf", _lecture("one")), ("Lecture 2.pdf", _lecture("two"))]
+    _post(client, pdfs, combine="on")
+    second = _post(client, pdfs, combine="on")
+    assert "not%20added%20twice" in second.headers["location"]
+    assert len(db.query("SELECT id FROM job_queue")) == 1
+
+
+def test_one_note_from_two_pdfs_is_made_and_its_run_names_them(client, fake_model, lecture_pdf):
+    import fitz
+
+    with fitz.open(stream=lecture_pdf, filetype="pdf") as pdf:
+        pdf.new_page().insert_text((72, 72), "Lecture 2 - recap")
+        second = pdf.tobytes()
+    _post(client, [("Lecture 2.pdf", second), ("Lecture 1.pdf", lecture_pdf)], combine="on", combined_name="Chapter 5")
+    assert job_queue.wait_idle(240)
+    (run,) = _runs()
+    assert (run["title"], run["state"]) == ("Chapter 5", "complete")
+    steps = [e["text"] for e in db.query("SELECT * FROM run_events WHERE run_id=?", (run["id"],))]
+    assert any(s.startswith("One note from 2 PDFs, joined in this order: 1. Lecture 1.pdf; 2. Lecture 2.pdf")
+               for s in steps)

@@ -8,7 +8,8 @@ import re
 from note_studio import brand, db, paths
 
 PAGES = ["/", "/settings", "/settings/ai", "/settings/categories", "/settings/values", "/settings/system",
-         "/new", "/automation", "/runs", "/practice", "/check", "/queue", "/runs/older", "/new?category=upsc"]
+         "/new", "/automation", "/runs", "/practice", "/check", "/queue", "/runs/older", "/new?category=upsc",
+         "/new?category=foundation&type=answer_copy"]
 
 
 def test_every_page_answers_without_a_traceback(client):
