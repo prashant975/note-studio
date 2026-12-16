@@ -465,6 +465,14 @@ def make(paper: tuple[str, bytes], key: tuple[str, bytes] | None, out_dir: Path,
         result.failure, result.message = "check", FAILURE_WORDS["check"]
         say("Checking every answer against the paper" + (" and the key" if key_found else ""), 55)
         copy, tidied = checks_step.tidy(copy, found)
+        if settings.diagrams == "draw":
+            # the user, 16 Dec 2026: "if diagram is needed then use ai to generate the diagram"
+            asked = figures_step.asked_drawings(copy, found)
+            if asked:
+                say("The file shows no diagram for " + _counted(len(asked), "question")
+                    + " that asks for one: PW AI draws them", 57)
+                findings.append({"check": "Diagrams the questions ask for", "result": "ok",
+                                 "detail": "The file shows none, so PW AI draws them: Q." + ", Q.".join(asked) + "."})
         findings += _exact_checks(copy)
         findings += list(checks_step.local(found, key_found, copy) or [])
 

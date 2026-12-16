@@ -369,6 +369,7 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
             words = words.rstrip()
         return words
 
+    text = _root_groups(text, tag)
     text = _outside_tags(text, lambda piece: _TEX_DELIMITED.sub(delimited, piece))
     text = _outside_tags(text, lambda piece: bare_latex(piece, tag))
     text = _outside_tags(text, lambda piece: _BARE_TEX_TEXT.sub(tex_text, piece))
@@ -378,6 +379,34 @@ def math_markup(text: str, *, plain_math: bool = False) -> str:
         text = _outside_tags(text, lambda piece: re.sub(f"[{''.join(_FRACTIONS)}]",
                              lambda m: tag(r"\frac{%d}{%d}" % _FRACTIONS[m[0]]), piece))
     return text
+
+
+def _root_groups(text: str, tag) -> str:
+    """"√{b_{xy} · b_{yx}}" written in the text (the maths in it may be tagged): one root drawn over
+    all of it, as the file draws it (row 47, 15 Dec 2026: Q.12 printed the braces). A "√{" inside a
+    maths tag is the tag's own LaTeX and is left to it."""
+    out, pos = [], 0
+    while True:
+        start = text.find("√{", pos)
+        if start < 0:
+            break
+        inside = next((m for m in _MATH.finditer(text) if m.start() < start < m.end()), None)
+        if inside is not None:
+            out.append(text[pos:inside.end()])
+            pos = inside.end()
+            continue
+        depth, end = 0, start + 1
+        while end < len(text):
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            if depth == 0:
+                break
+            end += 1
+        if depth:                                           # never closed: left as written
+            break
+        inner = _MATH.sub(lambda m: m.group(2).strip(), text[start + 2:end])
+        out.append(text[pos:start] + tag(rf"\sqrt{{{inner.strip()}}}"))
+        pos = end + 1
+    return "".join(out) + text[pos:]
 
 
 def _in_script(text: str, pos: int) -> bool:

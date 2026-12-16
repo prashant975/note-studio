@@ -178,3 +178,15 @@ def test_a_text_command_read_as_a_tab_is_put_back():
     assert model.printable("\\frac{\\text{\textpi} R^2 H}{\\text{\textsum} f_i} \\text{\textsurd}3") == \
         r"\frac{\text{\textpi} R^2 H}{\text{\textsum} f_i} \text{\textsurd}3"
     assert model.printable("Name\textra cells") == "Name\textra cells"          # a real tab stays a tab
+
+
+def test_a_root_written_over_braces_in_the_text_is_one_root():
+    """Row 47's Q.12 (15 Dec 2026): "r = −√{b_{xy} · b_{yx}}" printed its braces."""
+    line = ("r = −√{b_{xy} · b_{yx}} = −√{(−[[MATH_INLINE: \\frac{1}{3}]])(−[[MATH_INLINE: \\frac{1}{4}]])}"
+            " = −[[MATH_INLINE: \\frac{1}{2\\sqrt{3}}]].")
+    runs = model.runs(line)
+    maths = [r.text for r in runs if r.math]
+    assert maths[:2] == [r"\sqrt{b_{xy} · b_{yx}}", r"\sqrt{(−\frac{1}{3})(−\frac{1}{4})}"]
+    assert "{" not in "".join(r.text for r in runs if not r.math)
+    assert [r.text for r in model.runs("x = [[MATH_INLINE: √{2}]]") if r.math] == ["√{2}"]   # the tag's own
+    assert "√{x" in "".join(r.text for r in model.runs("an open √{x"))                       # never closed

@@ -816,3 +816,86 @@ def test_text_mode_symbols_in_a_formula_picture_are_drawn_as_symbols():
     assert docx_writer.for_mathtext(r"\frac{\text{\textsum} f_i x_i}{\text{\textsum} f_i}") == \
         r"\frac{\text{∑} f_i x_i}{\text{∑} f_i}"
     assert docx_writer.for_mathtext(r"x_1 = \frac{1}{\text{\textsurd}3}") == r"x_1 = \frac{1}{\sqrt{3}}"
+
+
+def _float_x(paragraph) -> float:
+    """The first formula picture's left edge in pt (EMU / 12700)."""
+    return int(paragraph._p.xpath(".//wp:anchor/wp:positionH/wp:posOffset")[0].text) / 12700
+
+
+def test_text_before_a_formula_picture_has_room_for_a_width_a_little_off(tmp_path):
+    """Row 47 (15 Dec 2026): ∫ printed wider than its table width, the text ran past its tab stop, the tab
+    jumped to the next one and every fraction after it printed over the wrong words."""
+    assert docx_writer.text_width.width("∫", 12) == pytest.approx(0.587 * 12)
+    assert docx_writer.text_width.width("√", 12) == pytest.approx(0.658 * 12)
+    extra = "and here are many more words of the same line "
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [
+        {"type": "text", "text": "Short [[MATH_INLINE: \\frac{1}{3}]] is the value."},
+        {"type": "text", "text": f"Short {extra}[[MATH_INLINE: \\frac{{1}}{{3}}]] is the value."}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    short, long_ = [p for p in google.paragraphs if p.text.lstrip("​").startswith("Short")]
+    words = docx_writer.text_width.width(extra, 12)
+    assert _float_x(long_) - _float_x(short) >= words * (1 + docx_writer.TAB_SLACK) - 0.1
+
+
+def test_a_fraction_a_little_too_tall_for_its_line_is_drawn_smaller_in_it(tmp_path):
+    """Row 47 (15 Dec 2026): d²y/dx² went onto lines of its own and the sentence ran on under it."""
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [
+        {"type": "text", "text": "Highest-order derivative is [[MATH_INLINE: \\frac{d^2y}{dx^2}]] (order = 2)."}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    line = next(p for p in google.paragraphs if p.text.lstrip("​").startswith("Highest"))
+    assert line._p.xpath(".//wp:anchor") and "(order = 2)." in line.text
+
+
+def test_a_formula_in_the_line_under_a_whole_line_formula_never_runs_into_it(tmp_path):
+    """Row 47's Q.6 (15 Dec 2026): a whole-line fraction's bottom and the next line's fraction overlapped."""
+    tall = r"\frac{(1+\sin x)^2}{1-\sin^2 x}"
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [
+        {"type": "equation", "text": f"[[MATH_BLOCK: {tall}]]"},
+        {"type": "text", "text": "Simplifying [[MATH_INLINE: \\frac{d^2y}{dx^2}]] holds."}]
+    out = tmp_path / "under.docx"
+    writer_below = []
+    real = docx_writer._Writer.google_text_line
+
+    def watched(self, atoms, **kw):
+        text = "".join(a.text for a in atoms if a.kind == "text")
+        writer_below.append((text, self.below, self.lines, [a.base - a.made.ascent for a in atoms if a.kind == "box"]))
+        return real(self, atoms, **kw)
+
+    docx_writer._Writer.google_text_line = watched
+    try:
+        docx_writer.build(copy, {}, out, printer="google")
+    finally:
+        docx_writer._Writer.google_text_line = real
+    _, below, lines, tops = next(w for w in writer_below if w[0].startswith("Simplifying"))
+    assert below[0] == lines                                              # right under the formula
+    assert below[1] > min(tops) - docx_writer.CLEAR_PT                    # it would have run into it
+    doc = Document(str(out))
+    line = next(p for p in doc.paragraphs if p.text.lstrip("​").startswith("Simplifying"))
+    before = line._p.getprevious()
+    assert not "".join(t.text or "" for t in before.iter(qn("w:t"))).strip("​\t ")
+    assert not before.xpath(".//wp:anchor")                                # an empty ruled line between
+
+
+def test_an_arrow_over_a_greek_letter_is_drawn_over_it_in_the_google_copy(tmp_path):
+    """Row 33 (16 Dec 2026): "τ⃗ = p⃗ × E⃗" printed τ's arrow beside it, and the pictures after it moved."""
+    assert docx_writer._Writer.picture_maths(model.Run("τ⃗ = p⃗ × E⃗"))
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [{"type": "text", "text": "Torque τ⃗ = p⃗ × E⃗ = 0."}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    line = next(p for p in google.paragraphs if p.text.lstrip("​").startswith("Torque"))
+    assert len(line._p.xpath(".//wp:anchor")) == 3 and "⃗" not in line.text
+
+
+def test_subscript_letters_print_as_small_letters_in_the_google_copy(tmp_path):
+    """Rows 83 and 89 (16 Dec 2026): "Cₚ" and "aₙ" printed an empty box: Google's fonts lack those letters."""
+    copy = copying.deepcopy(model.SAMPLE_COPY)
+    copy["sections"][1]["questions"][0]["blocks"] += [{"type": "text", "text": "Ratio of Cₚ to Cₛ, and aₙ = xⁿ."}]
+    _, _, google = _build(tmp_path, copy, printer="google")
+    line = next(p for p in google.paragraphs if p.text.lstrip("​").startswith("Ratio"))
+    assert not docx_writer._SCRIPT_LETTER.search(line.text)
+    small = {(r.text, bool(r.font.subscript), bool(r.font.superscript)) for r in line.runs if r.text in "psn"}
+    assert {("p", True, False), ("s", True, False), ("n", True, False), ("n", False, True)} <= small

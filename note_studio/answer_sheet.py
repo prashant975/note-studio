@@ -196,11 +196,18 @@ def read(g: Google, spreadsheet_id: str, tab: str) -> dict:
             cell = cells[i] if i is not None and i < len(cells) else {}
             return next((found for found in map(file_id, _links(cell)) if found), "")
 
+        def folder(role):
+            i = columns.get(role)
+            cell = cells[i] if i is not None and i < len(cells) else {}
+            return next((found.group(1) for found in map(_FOLDER.search, _links(cell)) if found), "")
+
         if not text("paper"):
             continue
+        paper_id = link("paper")
         rows.append({"row": number, "board": text("board"), "class": text("class"), "subject": text("subject"),
                      "year": text("year"), "title": text("title"), "paper_text": text("paper"),
-                     "paper_id": link("paper"), "key_id": link("key"), "key_text": text("key"),
+                     "paper_id": paper_id, "paper_folder": "" if paper_id else folder("paper"),
+                     "key_id": link("key"), "key_text": text("key"),
                      "status": text("status"), "word": text("word"), "pdf": text("pdf"), "problem": text("problem")})
     return {"header": header, "columns": columns, "rows": rows}
 
@@ -254,10 +261,39 @@ def sheet_rows(link: str, rows_spec: str = "") -> dict:
         raise SheetError(f"“{tab}” has no column for: {', '.join(missing)}. Press Write the header on an empty tab, "
                          "or add those columns.")
     rows = [r for r in found["rows"] if wanted is None or r["row"] in wanted]
+    for row in rows:
+        if not row["paper_id"] and row.get("paper_folder"):
+            try:
+                paper, key = from_folder(g, row["paper_folder"])
+            except SheetError:
+                continue                                     # a folder it cannot open: the row stays unlinked
+            row["paper_id"], row["key_id"] = paper, row["key_id"] or key
     return {"spreadsheet_id": spreadsheet_id, "gid": gid, "tab": tab, "rows": rows,
             "ready": [r for r in rows if r["paper_id"] and not r["word"]],
             "done": [r for r in rows if r["paper_id"] and r["word"]],
             "unlinked": [r for r in rows if not r["paper_id"]], "columns": found["columns"]}
+
+
+_ANSWERS_NAME = re.compile(r"answer|solution|(?<![a-z])key(?![a-z])|marking|scheme", re.I)
+
+
+def from_folder(g: Google, folder: str) -> tuple[str, str]:
+    """A Drive folder linked in the question paper cell (row 87, 16 Dec 2026): (its question paper, its
+    solutions or ""). The solutions are the file whose name says so (answers, solutions, key, marking
+    scheme); the question paper is the one other PDF, Word file or Google Doc. ("", "") when the folder
+    holds something else."""
+    listing = g.json("GET", DRIVE, params={"q": f"'{folder}' in parents and trashed = false",
+                                           "fields": "files(id,name,mimeType)", "pageSize": "50",
+                                           "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"},
+                     what="the folder linked in that row")
+    files = [f for f in listing.get("files") or [] if f.get("mimeType") in (PDF_MIME, DOCX_MIME, GDOC_MIME)]
+    answers = [f for f in files if _ANSWERS_NAME.search(str(f.get("name") or ""))]
+    papers = [f for f in files if f not in answers]
+    if len(papers) == 1 and len(answers) <= 1:
+        return papers[0]["id"], answers[0]["id"] if answers else ""
+    if not papers and len(answers) == 1:
+        return answers[0]["id"], ""                      # one file: the paper solved in it
+    return "", ""
 
 
 def offered(pack: dict) -> bool:
@@ -369,12 +405,28 @@ def fetch(g: Google, run_id: int, options: dict, folder: Path) -> dict:
     return kept
 
 
+def _same_paper(g: Google, row: dict | None, sheet: dict) -> bool:
+    """Whether the row still links the paper the run was made from. A row whose paper cell links a
+    folder (row 87, 16 Dec 2026) is compared by the paper that folder holds now: the run keeps that
+    paper's file, and the row only the folder."""
+    if row is None:
+        return False
+    if row["paper_id"]:
+        return row["paper_id"] == sheet["paper_id"]
+    if not row.get("paper_folder"):
+        return False
+    try:
+        return from_folder(g, row["paper_folder"])[0] == sheet["paper_id"]
+    except SheetError:
+        return False
+
+
 def mark(g: Google, sheet: dict, status: str, problem: str = "", links: dict | None = None) -> str:
     """The row's Status and Problem (and links), only while the row still links the same paper.
     Returns "" or why the links were not written."""
     current = read(g, sheet["spreadsheet_id"], sheet["tab"])
     row = next((r for r in current["rows"] if r["row"] == sheet["row"]), None)
-    if row is None or row["paper_id"] != sheet["paper_id"]:
+    if not _same_paper(g, row, sheet):
         return f"not written: row {sheet['row']} no longer links the same question paper"
     columns = current["columns"]
     if any(role not in columns for role in OURS):

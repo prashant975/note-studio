@@ -563,6 +563,18 @@ def test_a_choice_the_solutions_file_answers_is_enough_but_pw_ai_must_answer_eve
     assert _results(checks.local(paper, None, written))["Every part answered"]["result"] == "attention"
 
 
+def test_an_internal_choice_the_solutions_answer_once_is_printed_as_they_have_it():
+    """Row 87 (16 Dec 2026): "explain any one of these passages" - the answers book explains the first
+    passage only, so the copy has no OR line and no words of its own for it."""
+    paper = {"questions": [{"number": "9", "kind": "long", "or": {"text": "The other passage."}}]}
+    copied = {"9": {"number": "9", "ans": ["The explanation of the first passage."]}}
+    one = {"9": {"number": "9", "answer": "The explanation of the first passage.", "points": []}}
+    assert checks._choices(paper, copied, one)[0]["result"] == "ok"
+    both = {"9": {**one["9"], "or_answer": "The explanation of the other passage."}}
+    assert checks._choices(paper, copied, both)[0]["result"] == "attention"         # the file has the OR too
+    assert checks._choices(paper, copied)[0]["result"] == "attention"               # no solutions file
+
+
 def test_two_parts_printed_as_the_questions_two_choices_are_both_answered():
     """Row 54 (15 Dec 2026): Q.10's parts I and II are its two choices, printed "Main: …" and "OR: …"."""
     paper = {"questions": [{"number": "10", "kind": "long", "parts": [{"label": "I"}, {"label": "II"}]}]}

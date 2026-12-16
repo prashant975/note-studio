@@ -279,7 +279,7 @@ def _coverage(paper: dict, copied: dict) -> list[dict]:
     return [_finding("Every question answered", problems, f"All {len(wanted)} questions of the paper are answered.")]
 
 
-def _choices(paper: dict, copied: dict) -> list[dict]:
+def _choices(paper: dict, copied: dict, solved: dict | None = None) -> list[dict]:
     asked = [q for q in paper.get("questions") or [] if q.get("or")]
     if not asked:
         return []
@@ -288,6 +288,9 @@ def _choices(paper: dict, copied: dict) -> list[dict]:
         found = copied.get(answer.number_key(question.get("number")))
         if found is None:
             continue
+        entry = (solved or {}).get(question.get("number")) or {}
+        if (entry.get("answer") or entry.get("points")) and not (entry.get("or_answer") or entry.get("or_points")):
+            continue            # the solutions answer one choice ("any one", row 87): the copy prints it as they have it
         lines = _choice_lines(found)
         lacking = [word for word, which in (("Main", "main"), ("OR", "or")) if not lines.get(which)]
         if lacking:
@@ -604,8 +607,9 @@ def local(paper: dict, key: dict | None, copy: dict) -> list[dict]:
     copied = _by_number(copy)
     findings = []
     findings += _coverage(paper, copied)
-    findings += _choices(paper, copied)
-    findings += _parts(paper, copied, (key or {}).get("answers") if isinstance(key, dict) else None)
+    solved = (key or {}).get("answers") if isinstance(key, dict) else None
+    findings += _choices(paper, copied, solved)
+    findings += _parts(paper, copied, solved)
     findings += _mcq(paper, copied)
     findings += _key_agreement(paper, key, copied)
     findings += _length(paper, copied, key)

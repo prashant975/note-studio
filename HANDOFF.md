@@ -1,5 +1,64 @@
 # Note Studio — Handoff (newest first)
 
+## NoteCraft 2026.12.16.x: fractions in their place on every maths line, a root over a group, a folder link in the answer-copy sheet — 16 December 2026
+
+The user: "yes fix the fraction overlap in row 47 and run for the rest new added". 30 rows (68-97) had been added to
+the "Answer copy" sheet.
+
+**Why row 47's fractions printed over the words (the copy Google prints).** Each fraction picture floats at a tab
+stop the writer works out from its own text widths. `text_width.CAMBRIA_MATH` had ∫ at 450 (Google prints it at
+587), √ at 600 (658), and the Greek letters, ℝ, ∥, ≪ ≫ ⇌ a little narrow. On "∫ (log x)²/x dx = ∫ t² dt = …" the
+text ran 0.05 pt past the first stop, its tab jumped to the next stop, and every picture after it printed over the
+wrong words (rows 33, 35, 37, 38, 44, 47 had it). The widths are now measured from the copies Google printed on
+15 Dec (`scratchpad/r47/measure.py`: every character's advance, the last character of each font piece too).
+- `docx_writer.TAB_SLACK` (1.5 % of the text since the last stop) is added to the room before each picture, in
+  the line packing (`google_line.width_of`) and in the line itself, so a width a little off never runs past a stop.
+- `AFTER_FORMULA_PT` 0.6 -> 1.5: "π/4)" printed the bracket against the 4.
+- `INLINE_SHRINK` 0.9: a fraction a little too tall for a line (d²y/dx², 19.3 pt) is drawn 90 % in the line, not
+  on lines of its own with the sentence running on under it.
+- `_Writer.below`: `google_display` records how far a whole-line formula reaches into the next line;
+  `google_text_line` starts a line one ruled line lower when its picture would reach into it (Q.6).
+- `model._root_groups`: "√{b_{xy} · b_{yx}}" written in the text (with tagged fractions inside) is one
+  `\sqrt{…}` picture (Q.12 printed the braces).
+
+**Folder link (row 87).** The paper cell linked a Drive folder ("Hindi_Elective_2026") holding the paper PDF and
+"…_Complete_AnswersBook.docx". `answer_sheet.read` keeps `paper_folder` when the cell has no file link;
+`sheet_rows` -> `from_folder`: the file named for answers/solutions/key/marking scheme is the key, the one other
+PDF/Word/Google Doc the paper; anything else leaves the row unlinked. Row 82 has only its task code (nothing to make).
+
+**Also (2026.12.16.2, found on the remade and new rows).**
+- `docx_writer._MARKED_LETTER` takes Greek letters: "τ⃗" printed its arrow beside τ, wider than counted, and row 33's
+  "p⃗ × E⃗ = 0" moved onto the wrong words. It is now a small picture like "p⃗".
+- `_SUB_LETTER` / `_SUP_LETTER`: "Cₚ", "aₙ", "xⁿ" printed an empty box (Google's Calibri and Cambria Math lack those
+  letters; rows 83, 89). `google_text` and `google_atoms.add_text` set them as small letters, as "x_1".
+- `checks._choices`: a choice question whose solutions answer one choice only ("any one passage", row 87) is not
+  reported; the copy prints what the file has. With no solutions file, or when they answer the OR too, it still is.
+
+**Also (2026.12.16.3).** The user, mid-turn: "if diagram is needed then use ai to generate the diagram", then
+"and re edit them".
+- `figures.asked_drawings(copy, paper)` (run after `checks.tidy` when diagrams are drawn): a question, or its OR
+  side, whose reading says `asks_diagram` and whose answer shows no figure gets a figure with `new_drawing` and
+  `asked` set, its description taken from the question and the answer's lines about a diagram, placed after the
+  first of those lines. `_make` draws an `asked` figure even when the copy is formatted from the file. The run page
+  lists "Diagrams the questions ask for". A diagram the file has always wins.
+- `typed._ANSWER_LINE`: "ANSWER: …" / "FINAL ANSWER: …" on the answer's own line marks the question solved
+  ("Verified Solutions" files, rows 68, 71, 76, had 0 solved questions, so their framed diagrams were never
+  taken).
+- 2026.12.16.4: `figures.ASKED_CHECK` / `ASKED_DRAW` (`ASKED_VERSION` in its identity). Row 41's histogram was
+  refused 4 times (₹17): the check said "exactly these labels: (no labels)", so the drawing without axis labels
+  and then the one with them were both unfit. An asked drawing is now checked for the names, units and values
+  its description gives and asked to show them; offline it passed at the first try (₹1.71).
+- 2026.12.16.5: `answer_sheet._same_paper`. Row 87 (paper cell = a Drive folder) was made and saved in Drive,
+  but `mark` refused its links ("row 87 no longer links the same question paper"): the run keeps the paper file
+  found in the folder, while the row read again has only the folder. A folder row is now compared by the paper
+  its folder holds now; a folder that holds another paper is still never written over.
+- `figures` imports `answer.number_key` at the top: imported inside the function it re-bound the package's
+  `answer` attribute under the tests' stand-ins.
+
+**Checked.** Row 47 rebuilt offline from its saved reading and printed through Google: every page clean,
+`scratchpad/r47/overlap_scan.py` (a formula picture over a character of its line) finds none; the old copies of
+rows 33, 35, 37, 38, 44, 47 have them and are made again on this version.
+
 ## NoteCraft 2026.12.15.9: a diagram in every part, OR choices printed as "(b) [OR]", whole numbers and fractions, and a Problem column that lists only what to fix — 15 December 2026
 
 The user, after the sheet's 38 rows were made again: "if it was fixed then why in sheet there is still problem

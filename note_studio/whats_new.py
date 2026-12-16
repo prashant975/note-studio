@@ -27,6 +27,16 @@ BOOT = uuid.uuid4().hex              # this start: a tour is shown once per star
 OMITTED = (["UPSC notes, Mains practice and DPP"] if "noupsc" in EDITION else []) + (
     ["PW Books"] if "nopwbooks" in EDITION else [])
 TOURS = [
+    dict(id="2026-12-16-answer-copy-maths-lines", title="Answer copies: fractions in their place on every maths line", steps=[
+        dict(title="Fractions stay where the line has them", href="/new", icon="check",
+             text="In a line with ∫ or √ and several fractions, each fraction now prints in its own place, never over the words beside it. A fraction such as d²y/dx² stays inside its sentence, and a fraction never runs into the large formula above it."),
+        dict(title="A root over a group prints as one root", href="/new", icon="file-text",
+             text="A root drawn over several terms, such as √(bxy · byx), prints as one root sign over all of them, never with brackets of code. Small letters such as the p in Cp print as small letters, never as empty boxes, and an arrow over a Greek letter (τ) sits over it."),
+        dict(title="A folder link works in the sheet", href="/automation#answers", icon="file-text",
+             text="In the answer-copy sheet, the question paper cell may link a Drive folder that holds the paper and a file named for its answers or solutions. The app takes the paper and its answers from the folder."),
+        dict(title="A diagram the question asks for is drawn", href="/new", icon="file-text",
+             text="When a question asks for a diagram, graph or sketch and your file has none for it, PW AI draws one from the question and the answer's own lines about it, and checks its labels. A diagram your file has is always the one printed. A file that writes ANSWER: on the answer's own line now keeps its diagrams too."),
+    ]),
     dict(id="2026-12-15-answer-copy-parts", title="Answer copies: a diagram in every part, a clear Problem column", steps=[
         dict(title="Each part keeps its own diagram", href="/new", icon="file-text",
              text="In a file that sets every part in its own box, such as Question 3 (iii), the diagram drawn in that part is printed in that part's answer. An OR choice printed as (b) [OR] is taken from the file, and numbers such as 0.6990 or 34.5 are never cut."),

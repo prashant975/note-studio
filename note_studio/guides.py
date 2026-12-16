@@ -38,7 +38,8 @@ GUIDES = {
             "answer key, marking scheme or solutions. Every question is answered in the paper's language (English, Hindi "
             "or Sanskrit) in the PW answer-copy format, and an answer key you add is followed exactly; where PW AI doubts "
             "it, the run page says so. Diagrams from your files keep their original drawing and labels. "
-            "When a new diagram is needed, PW AI draws it and checks the labels (structures, circuits, graphs, "
+            "When a new diagram is needed, or a question asks for a diagram, graph or sketch that your file does "
+            "not have, PW AI draws it and checks the labels (structures, circuits, graphs, "
             "geometry and ray diagrams as clean line drawings with typed labels), "
             "else a labelled box is left for the team. You get two downloads, the Word file and its PDF, and the run "
             "page lists what the checks found. Every page carries the PW logo and a faded PW watermark, the writing "
@@ -86,7 +87,8 @@ GUIDES = {
             "press Check rows (free), then Make Google Docs. Three rows are made at a time; each Doc's link goes into "
             "the row's \"Google Doc (B.Sc. style)\" column only after its checks pass. Rows that already have one are skipped.",
             "Answer copies from a sheet: on an empty tab press Write the header. Your team fills Board, Class, Subject, "
-            "Year and the Drive link of the question paper (and of its solutions, if separate). Paste the Drive folder, "
+            "Year and the Drive link of the question paper (and of its solutions, if separate), or the link of a Drive "
+            "folder that holds the paper and a file named for its answers or solutions. Paste the Drive folder, "
             "press Check rows (free), then Make answer copies. Each row becomes its own answer copy in the Smart Queue; "
             "its Word file and PDF are saved under Board / Class / Subject, and the row gets their links and its Status. "
             "The Problem column lists only what someone must fix in the copy; notes about the file's marks stay on the run page.",

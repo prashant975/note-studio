@@ -117,6 +117,9 @@ class FakeGoogle:
         if method == "GET" and not path:
             q = params["q"]
             parent = re.search(r"'([^']+)' in parents", q).group(1)
+            if "mimeType=" not in q:                       # everything in a folder (a paper's folder)
+                return Response(body={"files": [{"id": k, "name": f["name"], "mimeType": f["mimeType"]}
+                                                for k, f in self.drive.items() if parent in f.get("parents", [])]})
             name = re.search(r"name='((?:[^'\\]|\\.)*)'", q)
             value = re.search(r"value='([^']*)'", q)
             mime = re.search(r"mimeType='([^']*)'", q).group(1)
@@ -199,6 +202,24 @@ def test_links_header_names_and_class_folders():
     assert answer_sheet.role_of("Question paper link") == "paper" and answer_sheet.role_of("PDF link") == "pdf"
     assert [answer_sheet.class_folder(c) for c in ("10", "Class 12", "12th", "XII")] == \
         ["Class 10", "Class 12", "Class 12", "XII"]
+
+
+def test_a_folder_linked_as_the_paper_gives_its_paper_and_its_solutions(google):
+    """Row 87 (16 Dec 2026): the paper cell linked a folder holding the question paper and its answers."""
+    _header(google)
+    folder, paper, answers = "1FolderFolderFolderFolderFolder01", "1HindiPaperHindiPaperHindiPaper1", "1HindiBookHindiBookHindiBook0001"
+    google.drive[folder] = {"name": "Hindi_Elective_2026", "mimeType": answer_sheet.FOLDER_MIME, "parents": []}
+    google.drive[paper] = {"name": "CBSE_Class 12_2026_Hindi Elective.pdf", "mimeType": answer_sheet.PDF_MIME,
+                           "parents": [folder], "data": PDF_BYTES}
+    google.drive[answers] = {"name": "CBSE_Class_12_Hindi_Elective_2026_Complete_AnswersBook.docx",
+                             "mimeType": answer_sheet.DOCX_MIME, "parents": [folder], "data": DOCX_BYTES}
+    google.put_row(2, ["CBSE", "12", "Hindi (Elective)", "2026", "Hindi_Elective_2026", "", "", "", "", "", ""],
+                   {4: f"https://drive.google.com/drive/folders/{folder}?usp=drive_link"})
+    found = answer_sheet.sheet_rows(LINK)
+    assert [(r["paper_id"], r["key_id"]) for r in found["ready"]] == [(paper, answers)]
+    google.drive["1SecondPaperSecondPaperSecond001"] = {"name": "Set 2.pdf", "mimeType": answer_sheet.PDF_MIME,
+                                                        "parents": [folder]}
+    assert [r["row"] for r in answer_sheet.sheet_rows(LINK)["unlinked"]] == [2]      # which paper: unclear
 
 
 def test_the_row_subject_picks_the_category_subject(google):
@@ -308,9 +329,10 @@ def made(monkeypatch):
     return seen
 
 
-def _queued_run(google, row=2, **row_values) -> dict:
+def _queued_run(google, row=2, keep_row=False, **row_values) -> dict:
     _header(google)
-    _row(google, row, **row_values)
+    if not keep_row:
+        _row(google, row, **row_values)
     answer_sheet.enqueue("foundation", LINK, str(row), FOLDER_LINK)
     db.execute("UPDATE job_queue SET state='done'")                     # the queue item becomes this run
     item = db.query("SELECT * FROM job_queue ORDER BY id DESC LIMIT 1")[0]
@@ -391,6 +413,32 @@ def test_a_copy_whose_only_notes_are_about_marks_is_done_in_its_row(google, made
     run = _queued_run(google, board="", klass="", subject="")
     answer_service.execute(run)
     assert google.text(2, 7) == answer_sheet.DONE and google.text(2, 10) == ""
+
+
+def test_a_row_whose_paper_cell_links_a_folder_gets_its_links(google, made):
+    """Row 87 (16 Dec 2026): made and saved in Drive, but "its links were not written: row 87 no longer
+    links the same question paper": the run kept the paper found in the folder, the row links the folder."""
+    _header(google)
+    folder, paper, answers = "1FolderFolderFolderFolderFolder01", "1HindiPaperHindiPaperHindiPaper1", "1HindiBookHindiBookHindiBook0001"
+    google.drive[folder] = {"name": "Hindi_Elective_2026", "mimeType": answer_sheet.FOLDER_MIME, "parents": []}
+    google.drive[paper] = {"name": "CBSE_Class 12_2026_Hindi Elective.pdf", "mimeType": answer_sheet.PDF_MIME,
+                           "parents": [folder], "data": PDF_BYTES}
+    google.drive[answers] = {"name": "CBSE_Class_12_Hindi_Elective_2026_Complete_AnswersBook.docx",
+                             "mimeType": answer_sheet.DOCX_MIME, "parents": [folder], "data": DOCX_BYTES}
+    google.put_row(2, ["CBSE", "12", "Hindi (Elective)", "2026", "Hindi_Elective_2026", "", "", "", "", "", ""],
+                   {4: f"https://drive.google.com/drive/folders/{folder}?usp=drive_link"})
+    run = _queued_run(google, keep_row=True)
+    answer_service.execute(run)
+    done = _again(run["id"])
+    assert done["state"] == "complete", done["message"]
+    assert google.text(2, 7) == answer_sheet.DONE
+    assert google.text(2, 8).startswith("https://") and google.text(2, 9).startswith("https://")
+
+    google.drive[paper]["parents"] = []                     # the folder now holds another paper: never written over
+    google.drive["1OtherPaperOtherPaperOtherPap001"] = {"name": "Another.pdf", "mimeType": answer_sheet.PDF_MIME,
+                                                        "parents": [folder], "data": PDF_BYTES}
+    sheet = json.loads(done["options_json"])["sheet"]
+    assert "no longer links the same question paper" in answer_sheet.mark(answer_sheet.google(), sheet, "x")
 
 
 def test_a_paper_drive_will_not_open_fails_the_row_in_plain_words(google, made):

@@ -39,6 +39,9 @@ _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _OR = re.compile(r"^\s*(?:OR\s+PART\b|OR\s+QUESTION\b|OR\s*[:：]?\s*$|Or\s*[:：]?\s*$|अथवा\s*[:：]?\s*$)\s*[:：—–-]?\s*")
 _ANSWER = re.compile(r"^\s*(?:final\s+)?(?:answer|ans\.?|उत्तर)\s*[:：]?\s*$", re.I)
 _EXPLAIN = re.compile(r"^\s*(?:explanation|solution|working|हल|व्याख्या)\s*[:：]?\s*$", re.I)
+# "ANSWER: (a) At 40 cm behind lens …": the heading and the answer on one line (the "Verified Solutions"
+# files, row 68, 16 Dec 2026: no question counted as solved, so the diagrams they frame were never taken)
+_ANSWER_LINE = re.compile(r"^\s*(?:FINAL\s+)?(?:ANSWER|ANS\.?|उत्तर)\s*[:：]\s*(?=\S)")
 _MARKS = re.compile(r"^\s*[\[(]?\s*[\d×x*=+½ .]*\d\s*marks?\s*[\])]?\s*$", re.I)
 _BULLET = re.compile(r"^\s*[•●▪◦‣∙·■□➤➢]\s*")
 _OR_ANSWER = re.compile(r"^\s*(?:(?:OR|Or)(?:\s+(?:question|part))?|अथवा)\s*[:：]\s*\S", re.I)
@@ -465,6 +468,16 @@ def questions(layout: dict) -> dict[str, dict]:
             current["where"], current["solved"] = ("or_answer" if by_label_or else "answer"), True
             if not by_label_or and current["parts"] and current["parts"][-1]["answer"] is None:
                 current["parts"][-1]["answer"] = len(current["lines"]["answer"])
+            continue
+        inline = _ANSWER_LINE.match(text)
+        if inline:
+            by_label_or = current["by_label"] and current["side"] == "or"
+            current["where"], current["solved"] = ("or_answer" if by_label_or else "answer"), True
+            if not by_label_or and current["parts"] and current["parts"][-1]["answer"] is None:
+                current["parts"][-1]["answer"] = len(current["lines"]["answer"])
+            rest = text[inline.end():].strip()
+            current["lines"][current["where"]].append({**line, "text": rest})
+            current["last"] = current["part_last"] = rest
             continue
         marker = _OR.match(text) if current["where"] not in ("answer", "or_answer") else None
         if marker:

@@ -615,3 +615,53 @@ def test_a_tight_pdf_box_is_widened_over_a_label_it_cuts_but_not_over_other_text
     exact = [200, 1000 * 280 / 800, 800, 1000 * 520 / 800]                 # a clean edge stays exact
     with Image.open(io.BytesIO(figures.crop_pdf(data, 1, exact))) as image:
         assert abs(image.height - 240 * 220 / 72) <= 2
+
+
+def test_a_diagram_a_question_asks_for_and_the_file_never_draws_is_drawn_by_pw_ai():
+    """The user, 16 Dec 2026: "if diagram is needed then use ai to generate the diagram"."""
+    paper = {"subject": "Biology", "questions": [
+        {"number": "11", "text": "", "asks_diagram": True},
+        {"number": "12", "text": "Draw the human heart.", "asks_diagram": True,
+         "or": {"text": "Draw a nephron.", "asks_diagram": True}},
+        {"number": "13", "text": "Name the gas.", "asks_diagram": False}]}
+    copy = {"figures": {"f1": {"kind": "other", "description": "The diagram in the file's solution", "labels": [],
+                               "caption": "", "ref": {"file": "paper", "page": 2, "box": [1, 2, 3, 4]}, "question": "12"}},
+            "sections": [{"heading": "", "questions": [
+                {"number": "11", "ans": ["(i) Flowchart above"], "blocks": [
+                    {"type": "bullet", "label": "", "text": "Fertilised eggs become females."},
+                    {"type": "bullet", "label": "", "text": "The flowchart shows the two kinds of eggs."},
+                    {"type": "bullet", "label": "", "text": "Males are haploid."}]},
+                {"number": "12", "ans": ["Main: …", "OR: …"], "blocks": [
+                    {"type": "text", "text": "The heart has four chambers."}, {"type": "figure", "id": "f1"},
+                    {"type": "or"}, {"type": "text", "text": "A nephron filters the blood."}]},
+                {"number": "13", "ans": ["Oxygen"], "blocks": [{"type": "text", "text": "Oxygen."}]}]}]}
+    assert figures.asked_drawings(copy, paper) == ["11", "12"]
+    q11, q12, q13 = copy["sections"][0]["questions"]
+    assert [b["type"] for b in q11["blocks"]] == ["bullet", "bullet", "figure", "bullet"]   # after its own line
+    new = copy["figures"][q11["blocks"][2]["id"]]
+    assert new["asked"] and new["ref"] is None and new["caption"] == "" and new["kind"] == "biology"
+    assert "flowchart shows the two kinds of eggs" in new["description"]
+    assert [b["type"] for b in q12["blocks"]] == ["text", "figure", "or", "text", "figure"]   # the OR's own one
+    assert "Draw a nephron." in copy["figures"][q12["blocks"][4]["id"]]["description"]
+    assert [b["type"] for b in q13["blocks"]] == ["text"]
+    assert figures.asked_drawings(copy, paper) == []                                         # once only
+
+
+def test_a_drawing_the_question_asks_for_may_carry_the_names_and_values_its_answer_gives():
+    """Row 41 (16 Dec 2026): PW AI's histogram was refused for no axis labels, then, drawn with them,
+    for "extra text" under "exactly these labels: (no labels)". An asked drawing is checked for the
+    names, units and values its description gives, and asked to show them."""
+    figure = {"kind": "graph", "labels": [], "caption": "", "ref": None, "new_drawing": True, "asked": True,
+              "description": "Plotting the Histogram: Draw rectangles on class intervals 30–40, 40–50 with "
+                             "heights 6, 12."}
+    check = figures.check_prompt(figure)
+    assert "exactly these labels" not in check and "(no labels)" not in check
+    assert "names, units and values this description gives" in check
+    assert 'in "extra" only text the description does not support' in check
+    assert "class intervals 30–40, 40–50" in check
+    for prompt in (figures.svg_request(figure), figures.drawing_prompt(figure)):
+        assert prompt.endswith(figures.ASKED_DRAW) and "no title or caption" in prompt
+    plain = {**figure, "asked": False}
+    assert "exactly these labels: (no labels)" in figures.check_prompt(plain)       # other drawings as before
+    assert figures.ASKED_DRAW not in figures.svg_request(plain) + figures.drawing_prompt(plain)
+    assert figures.identity(figure, {}) != figures.identity(plain, {})

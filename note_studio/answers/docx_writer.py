@@ -170,7 +170,14 @@ INLINE_REACH_PT = (6.0, 2.0)     # reaching at most 6 pt above the line's top an
 INLINE_WIDE = 0.55               # wider than this share of the line: a line of its own
 LINE_ROOM_PT = 6.0               # kept free at a laid-out line's end (the widths are estimates)
 TAB_ROOM_PT = 1.5                # between text and the formula after it
-AFTER_FORMULA_PT = 0.6           # between a formula and the text after it
+TAB_SLACK = 0.015                # and this share of the text since the last stop: a width a little off then
+#                                  never runs the text past its stop (its tab would jump to the next one and
+#                                  every formula after it would print over the wrong words: row 47, 15 Dec 2026)
+AFTER_FORMULA_PT = 1.5           # between a formula and the text after it (0.6 put a bracket against a
+#                                  small fraction's last figure: "π/4)" in row 47, 16 Dec 2026)
+INLINE_SHRINK = 0.9              # a formula a little too tall for a line of text (d²y/dx²) is drawn this much
+#                                  smaller in the line, not on lines of its own
+CLEAR_PT = 1.0                   # kept between a whole-line formula's bottom and a formula in the line below
 DISPLAY_SITS_PT = 0.3            # a whole-line formula's baseline above its rule: the rule passes
 #                                  between a fraction's bar and its denominator
 DISPLAY_REACH_PT = (5.0, 2.0)    # how far it may reach above its lines' top and below their bottom
@@ -180,7 +187,15 @@ _PUNCTUATION_AFTER = re.compile(r"[.,;:!?]+")
 _ACCENTS = {"̂": r"\hat", "̄": r"\bar", "̅": r"\overline", "⃗": r"\vec", "⃑": r"\vec",
             "̇": r"\dot", "̃": r"\tilde", "̈": r"\ddot", "̌": r"\check", "̆": r"\breve"}
 _LOOSE_MARK = re.compile("[" + "".join(_ACCENTS) + "]")
-_MARKED_LETTER = re.compile("([A-Za-z0-9])([" + "".join(_ACCENTS) + "]+)")
+# a Greek letter too: "τ⃗" printed its arrow beside the τ, wider than counted, and the line's pictures moved
+# onto the wrong words (row 33, 16 Dec 2026)
+# Subscript and superscript letters Google's Calibri and Cambria Math lack: "Cₚ", "aₙ" printed an empty box
+# (rows 83 and 89, 16 Dec 2026). The copy Google prints sets them as small letters, as it does "x_1".
+_SUB_LETTER = str.maketrans("ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢⱼᵣᵤᵥᵦᵧᵨᵩᵪ", "aeoxəhklmnpstijruvβγρφχ")
+_SUP_LETTER = str.maketrans("ⁿⁱᵃᵇᶜᵈᵉᶠᵍʰʲᵏˡᵐᵒᵖʳˢᵗᵘᵛʷˣʸᶻ", "niabcdefghjklmoprstuvwxyz")
+_SCRIPT_LETTER = re.compile("[" + "".join(map(chr, _SUB_LETTER)) + "".join(map(chr, _SUP_LETTER)) + "]")
+_SCRIPT_LETTERS = re.compile("([" + "".join(map(chr, _SUB_LETTER)) + "]+|[" + "".join(map(chr, _SUP_LETTER)) + "]+)")
+_MARKED_LETTER = re.compile("([A-Za-z0-9\u0391-\u03a9\u03b1-\u03c9\u03d1\u03d5])([" + "".join(_ACCENTS) + "]+)")
 _RELATION = re.compile(r"\\(?:Rightarrow|Longrightarrow|implies|iff|Leftrightarrow|Longleftrightarrow|approx|"
                        r"leq?|geq?|neq?|equiv)(?![A-Za-z])|[=<>≤≥≠≈⇒⟹⇔]")
 
@@ -1032,6 +1047,7 @@ class _Writer:
         self.printer = "word"
         self.inline_formulas = 0         # formulas laid inside lines of text (the Google copy)
         self.gap = 0                     # ruled lines the next paragraph leaves blank before it
+        self.below = (-1, 0.0)           # (line after a whole-line formula, how far it reaches into it)
         self.hindi = copy.get("language") == "hindi"
         self.lang = "sa-IN" if copy.get("language") == "sanskrit" else "hi-IN"
         self.kinds = {"subhead": self.subhead, "bullet": self.bullet, "step": self.step, "equation": self.equation,
@@ -1430,6 +1446,15 @@ class _Writer:
         atoms: list[_Atom] = []
 
         def add_text(text: str, bold: bool, script: str, color, size):
+            if not script and _SCRIPT_LETTER.search(text):         # "Cₚ", "aₙ": letters Google's fonts lack
+                for piece in _SCRIPT_LETTERS.split(text):
+                    if piece and ord(piece[0]) in _SUB_LETTER:
+                        add_text(piece.translate(_SUB_LETTER), bold, "sub", color, size)
+                    elif piece and ord(piece[0]) in _SUP_LETTER:
+                        add_text(piece.translate(_SUP_LETTER), bold, "sup", color, size)
+                    elif piece:
+                        add_text(piece, bold, script, color, size)
+                return
             for part in re.split(r"(\t| +)", text):
                 if not part:
                     continue
@@ -1453,6 +1478,10 @@ class _Writer:
             made = self.formula_picture(model.Run(latex, bold), size, display=False)
             if made is not None:
                 base = _inline_base(made)
+                if base is None:                             # a little too tall: a size smaller may fit
+                    smaller = self.formula_picture(model.Run(latex, bold), size * INLINE_SHRINK, display=False)
+                    if smaller is not None and _inline_base(smaller) is not None:
+                        made, base = smaller, _inline_base(smaller)
                 if base is not None and made.width <= INLINE_WIDE * room:
                     atoms.append(_Atom("box", latex, bold, "", color, size, made=made, width=made.width, base=base))
                     return
@@ -1509,21 +1538,35 @@ class _Writer:
         x = (left - hanging) / 20
         space = None
         first = True
+        since = 0.0                                          # text since the last tab stop
 
         def content(atoms_: list[_Atom]) -> bool:
             return any(a.kind != "tab" for a in atoms_)
 
+        def width_of(unit_: list[_Atom], run: float) -> tuple[float, float]:
+            """(how wide the word prints with its formulas' stops, text since the last stop after it)."""
+            need = 0.0
+            for a in unit_:
+                if a.kind == "box":
+                    need += a.width + TAB_ROOM_PT + AFTER_FORMULA_PT + TAB_SLACK * run
+                    run = 0.0
+                else:
+                    need += a.width
+                    run += a.width
+            return need, run
+
         def flush():
-            nonlocal current, x, first, space
+            nonlocal current, x, first, space, since
             if current:
                 lines.append([current, first])
                 first = False
-            current, x, space = [], start, None
+            current, x, space, since = [], start, None, 0.0
 
         for unit in units:
             if isinstance(unit, _Atom) and unit.kind == "tab":
                 current.append(unit)
                 x = max(x, (tab or left) / 20)
+                since = 0.0
                 continue
             if isinstance(unit, _Atom) and unit.kind == "display":
                 if current and current[-1].kind == "tab":    # only the marker ("Ans.", "1.") before it
@@ -1531,20 +1574,22 @@ class _Writer:
                 else:
                     flush()
                     lines.append(unit)
-                current, x, space, first = [], start, None, False
+                current, x, space, first, since = [], start, None, False, 0.0
                 continue
             if isinstance(unit, _Atom):                      # a space
                 space = unit
                 continue
-            need = sum(a.width + (TAB_ROOM_PT + AFTER_FORMULA_PT if a.kind == "box" else 0) for a in unit)
             gap = space.width if (space is not None and content(current)) else 0.0
+            need, after = width_of(unit, since + gap)
             if content(current) and x + gap + need > right:
                 flush()
                 gap = 0.0
+                need, after = width_of(unit, 0.0)
             elif gap:
                 current.append(space)
             current.extend(unit)
             x += gap + need
+            since = after
             space = None
         flush()
         for index, item in enumerate(lines):
@@ -1574,11 +1619,17 @@ class _Writer:
     def google_text_line(self, atoms: list[_Atom], *, left: int, hanging: int, align, keep: bool | None,
                          before: int, tab: int, underline: bool) -> None:
         """One laid-out line: its text runs, a tab to a stop before each formula and one after it, and
-        each formula's picture floating at its stop on the text's baseline."""
+        each formula's picture floating at its stop on the text's baseline. A formula that would reach up
+        into the whole-line formula just above starts the line one ruled line lower (row 47's Q.6)."""
+        tops = [a.base - a.made.ascent for a in atoms if a.kind == "box"]
+        if tops and not before and not self.gap and self.below[0] == self.lines and self.below[1] > min(tops) - CLEAR_PT:
+            self.paragraph(keep=True)
+            self.lines += 1
         paragraph = self.paragraph(left=left, hanging=hanging, keep=keep, before=before, tab=tab)
         stops: list[int] = []
         x = (left - hanging) / 20
         line_start = x
+        since = 0.0                                        # text since the last stop
         color, size = atoms[0].color, atoms[0].size
         _text_run(paragraph, "\u200b", color=color, size=size)        # Calibri leads: the line stays on its rule
         if align == CENTER:
@@ -1594,14 +1645,16 @@ class _Writer:
                 _text_run(paragraph, "\t", bold=atom.bold, color=atom.color, size=atom.size)
                 x = max(x, (tab or left) / 20)
                 line_start = x
+                since = 0.0
                 continue
             if atom.kind != "box":
                 self.google_text(paragraph, atom.text, bold=atom.bold, script=atom.script, color=atom.color,
                                  size=atom.size, underline=underline)
                 x += atom.width
+                since += atom.width
                 continue
             if x > line_start + 0.01:
-                stop = math.ceil((x + TAB_ROOM_PT) * 20)
+                stop = math.ceil((x + TAB_ROOM_PT + TAB_SLACK * since) * 20)
                 stops.append(stop)
                 _text_run(paragraph, "\t", color=atom.color, size=atom.size)
                 x = stop / 20
@@ -1609,6 +1662,7 @@ class _Writer:
             _float(paragraph, _tinted(made.png, atom.color), x, atom.base - made.ascent, made.width, made.height,
                    name="formula")
             x += made.width + AFTER_FORMULA_PT
+            since = 0.0
             if index + 1 < len(atoms):
                 stop = math.ceil(x * 20)
                 stops.append(stop)
@@ -1623,7 +1677,17 @@ class _Writer:
     def google_text(self, paragraph, text: str, *, bold: bool, script: str, color: RGBColor, size: float,
                     underline: bool = False) -> None:
         """Text in the copy Google prints: Calibri, and Cambria Math for each character Google's Calibri
-        does not have (−, Greek, ∴, ≠ …), so nothing falls back to Arial or a Japanese font."""
+        does not have (−, Greek, ∴, ≠ …), so nothing falls back to Arial or a Japanese font. A subscript or
+        superscript letter neither has ("Cₚ") is set as a small letter."""
+        if not script and _SCRIPT_LETTER.search(text):
+            for piece in _SCRIPT_LETTERS.split(text):
+                small = "sub" if piece and ord(piece[0]) in _SUB_LETTER else \
+                    "sup" if piece and ord(piece[0]) in _SUP_LETTER else ""
+                if piece:
+                    self.google_text(paragraph, piece.translate(_SUB_LETTER if small == "sub" else _SUP_LETTER)
+                                     if small else piece, bold=bold, script=small, color=color, size=size,
+                                     underline=underline)
+            return
         for piece, cambria in text_width.font_runs(text):
             made = _text_run(paragraph, piece, bold=bold, color=color, size=size, script=script, underline=underline,
                              lang=self.lang)
@@ -1683,6 +1747,8 @@ class _Writer:
             self.float_formula(paragraph, picture, color=color, lines=lines, left=indent, center=align == CENTER,
                                base=base)
             self.lines += (before if index == 0 else 0) + lines
+            # how far it reaches into the line after it (pt below that line's top), for google_text_line
+            self.below = (self.lines, base + picture.depth * scale - (lines - band) * LINE_PT)
         return True
 
     def cell_line(self, paragraph, pieces: list, width: int, *, keep: bool | None = None) -> int:

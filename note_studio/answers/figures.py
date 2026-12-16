@@ -43,6 +43,8 @@ from pathlib import Path
 from typing import Callable
 
 from ..typeset import ai
+from . import model
+from .answer import number_key
 from .model import FIGURE_KINDS
 
 PROMPT_VERSION = "answer-figures-v2"      # change it whenever a prompt below changes
@@ -91,6 +93,21 @@ titles, numbers, captions, gibberish.
 In "faults" list what is drawn wrongly: a part that is wrong or missing, a leader line that points at \
 nothing, text that overlaps a line.{physics}
 "usable" is true only when the diagram is clear, correct and fit to print for students."""
+# A diagram a question asks for and the file never draws (asked_drawings) has no fixed labels: its
+# text is the names, units and values its question and answer give. Row 41's histogram was refused
+# for "no axis labels", then, drawn with them, for "extra text" under "exactly these labels: (no labels)".
+ASKED_CHECK = """You check a diagram drawn for a CBSE board answer copy before it is printed for students.
+It should show: {description}
+Its text should be the names, units and values this description gives: axis names, scale values, class \
+intervals, the parts it names.{labels}
+Read every piece of text in the picture. In "misspelled" list each of those written wrongly (what is written, \
+and what it should be); in "missing" each name or value the diagram needs and does not show; in "extra" only \
+text the description does not support: a title, a caption, gibberish.
+In "faults" list what is drawn wrongly: a part that is wrong or missing, a value that does not match the \
+description, a leader line that points at nothing, text that overlaps a line.{physics}
+"usable" is true only when the diagram is clear, correct and fit to print for students."""
+ASKED_DRAW = " Label it with the names, units and values given here, typed clearly; no title or caption."
+ASKED_VERSION = "asked-v1"                 # change it whenever ASKED_CHECK or ASKED_DRAW changes
 PHYSICS = {
     "ray": " Check the physics too: every ray obeys the ray rules for the mirror or lens (parallel to the axis "
            "then through F; through F then parallel; through the pole or optical centre as the rules say), every "
@@ -368,6 +385,8 @@ def drawing_prompt(figure: dict, faults: list[str] | None = None) -> str:
     labels = _labels(figure)
     head = STYLE + (" " + HINTS[_kind(figure)] if _kind(figure) in HINTS else "") + " Draw: "
     tail = (" Labels, spelled exactly, each once: " + ", ".join(f'"{l}"' for l in labels) + ".") if labels else ""
+    if figure.get("asked"):
+        tail += ASKED_DRAW
     description = " ".join(str(figure.get("description") or "").split())
     room = MAX_PROMPT - len(head) - len(tail) - 1   # 1: the full stop the description may need
     fixes = "; ".join(f for f in (faults or []) if f)
@@ -385,6 +404,10 @@ def drawing_prompt(figure: dict, faults: list[str] | None = None) -> str:
 def check_prompt(figure: dict) -> str:
     labels = _labels(figure)
     description = _clip(" ".join(str(figure.get("description") or "").split()), 600) or "a labelled diagram"
+    if figure.get("asked"):
+        named = (" These labels must appear, spelled exactly: " + ", ".join(f'"{l}"' for l in labels) + ".") \
+            if labels else ""
+        return ASKED_CHECK.format(description=description, labels=named, physics=PHYSICS.get(_kind(figure), ""))
     return CHECK.format(description=description, labels=", ".join(f'"{l}"' for l in labels) or "(no labels)",
                         physics=PHYSICS.get(_kind(figure), ""))
 
@@ -404,6 +427,8 @@ def svg_request(figure: dict, faults: list[str] | None = None) -> str:
         text += "."
     if labels:
         text += " Labels, spelled exactly, each once: " + ", ".join(f'"{l}"' for l in labels) + "."
+    if figure.get("asked"):
+        text += ASKED_DRAW
     fixes = "; ".join(f for f in (faults or []) if f)
     if fixes:
         text += FIX + _clip(fixes, 800) + "."
@@ -660,7 +685,7 @@ def _make(ident: str, figure: dict, sources: dict, draw: bool, models: dict,
             return _result(ident, "box", kind, [why]), None, used
         if kind == "map":
             return _result(ident, "box", kind, [MAP_WORDS]), None, used
-        if not draw:
+        if not draw and not figure.get("asked"):       # a diagram a question asks for is drawn (asked_drawings)
             return _result(ident, "box", kind, [OFF_WORDS]), None, used
         picture, more = _drawn(figure, models, paid, used)
         if picture:
@@ -674,6 +699,81 @@ def _make(ident: str, figure: dict, sources: dict, draw: bool, models: dict,
         return _result(ident, "box", kind, [why]), None, used
 
 
+# --------------------------------------------------------------------------- diagrams the questions ask for
+_ABOUT_DIAGRAM = re.compile(r"diagram|\bray|graph|figure|\bfig\b|sketch|flow\s*-?\s*chart|curve|\bdraw|\blabel|"
+                            r"circuit|\bmap\b|set-?up|apparatus", re.I)
+_KIND_WORDS = (
+    ("map", r"\bmap\b"),
+    ("circuit", r"circuit|resistor|ammeter|voltmeter|galvanometer|potentiometer|wheatstone|meter bridge|rheostat"),
+    ("ray", r"\bray|lens|mirror|refract|reflect|prism|focal|optical cent|image (?:is )?form"),
+    ("graph", r"graph|curve|\bplot|histogram|ogive|frequency polygon|\baxes\b|\baxis\b"),
+    ("chemistry_structure", r"structural formula|electron dot|lewis|isomer|benzene|structure of (?:a |an |the )?"
+                            r"(?:molecule|compound|ion)"),
+    ("apparatus", r"apparatus|set-?up|experiment|activity"),
+    ("maths", r"triangle|circle|tangent|quadrilateral|parallelogram|construct|angle of (?:elevation|depression)|"
+              r"cone|cylinder|sphere|co-?ordinate"),
+    ("biology", r"cell|organ|flower|plant|heart|kidney|nephron|neuron|brain|\beye|\bear\b|tissue|life cycle|"
+                r"flow\s*-?\s*chart|food (?:chain|web)|human|leaf|root|stem|sperm|ovule|ovary|embryo|chromosome|dna|"
+                r"pollen|stigma|digest|respirat|reproduct|blood|artery|vein"),
+)
+ASKED_WORDS = 1200            # how much of the question and its answer PW AI is given to draw from
+
+
+def _guess_kind(text: str, subject: str) -> str:
+    for kind, words in _KIND_WORDS:
+        if re.search(words, text, re.I):
+            return kind
+    subject = subject.lower()
+    return "biology" if "bio" in subject else "maths" if "math" in subject else "other"
+
+
+def asked_drawings(copy: dict, paper: dict) -> list[str]:
+    """The user, 16 Dec 2026: "if diagram is needed then use ai to generate the diagram". A question (or
+    its OR choice) that asks for a diagram, graph or sketch and whose answer in the copy shows none gets a
+    drawing for PW AI to make: from the question's words and the answer's own lines about it, placed after
+    the first of those lines (else at the end of that answer). Its caption is the figure's number alone.
+    Returns the numbers of the questions given one."""
+    figures = copy.setdefault("figures", {})
+    shown = {number_key(q.get("number")): q for s in copy.get("sections") or [] for q in s.get("questions") or []}
+    subject = " ".join(str(paper.get(k) or "") for k in ("subject", "title"))
+    given = []
+    for question in paper.get("questions") or []:
+        found = shown.get(number_key(question.get("number")))
+        if found is None:
+            continue
+        blocks = list(found.get("blocks") or [])
+        cut = next((i for i, b in enumerate(blocks) if b.get("type") == "or"), len(blocks))
+        sides = [("main", question, 0, cut)]
+        if isinstance(question.get("or"), dict):
+            sides.append(("or", question["or"], cut + 1, len(blocks)))
+        added = 0
+        for side, asked, start, end in sides:
+            start, end = start + added, end + added
+            if not asked.get("asks_diagram") or any(b.get("type") == "figure" for b in blocks[start:end]):
+                continue
+            if side == "or" and start > len(blocks):
+                continue
+            texts = [model.block_text(b) for b in blocks[start:end]]
+            about = [i for i, t in enumerate(texts) if _ABOUT_DIAGRAM.search(t)]
+            told = " ".join(texts[i] for i in about) or " ".join(texts)
+            words = " ".join(f"{str(asked.get('text') or '').strip()} {told}".split())
+            if not words:
+                continue
+            ident = f"f{len(figures) + 1}"
+            while ident in figures:
+                ident = f"f{int(ident[1:]) + 1}"
+            figures[ident] = {"kind": _guess_kind(words, subject), "description": words[:ASKED_WORDS], "labels": [],
+                              "caption": "", "ref": None, "question": str(question.get("number")),
+                              "new_drawing": True, "asked": True}
+            at = start + (about[0] + 1 if about else end - start)
+            blocks.insert(at, {"type": "figure", "id": ident})
+            added += 1
+            if str(question.get("number")) not in given:
+                given.append(str(question.get("number")))
+        found["blocks"] = blocks
+    return given
+
+
 # --------------------------------------------------------------------------- all figures
 def identity(figure: dict, sources: dict) -> str:
     """What a figure's picture depends on: its kind, description, labels, REF, the referenced
@@ -684,6 +784,8 @@ def identity(figure: dict, sources: dict) -> str:
             "labels": [str(label) for label in figure.get("labels") or []], "ref": ref,
             "source": str(getattr(source, "sha256", "") or "") if source is not None else "",
             "version": PROMPT_VERSION}
+    if figure.get("asked"):
+        blob["asked"] = ASKED_VERSION
     if ref:
         blob["preserve_source"] = True       # rebuild figures cached with a cleaned-up source image
     return hashlib.sha256(json.dumps(blob, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()

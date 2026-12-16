@@ -635,3 +635,37 @@ def test_a_fraction_the_file_prints_otherwise_in_that_part_is_taken_from_the_fil
          "outside it, directed away from the sheet for a positive charge density."],
         ["In a balanced Wheatstone bridge no current flows through the galvanometer, so [[MATH_INLINE: \\frac{P}{Q}]] "
          "equals the ratio of the remaining two resistances in the network."])
+
+
+def test_an_answer_heading_on_the_answers_own_line_marks_the_question_solved_and_keeps_its_diagram():
+    """Row 68 (16 Dec 2026): the "Verified Solutions" files print "ANSWER: (a) … (b) Ray diagram above" on one
+    line, so no question counted as solved and the ray diagram the file frames never reached the copy."""
+    import pymupdf
+
+    with pymupdf.open() as document:
+        page = document.new_page()
+        y = 60.0
+        for text in ("Question 38", "(b) Concave Lens Ray Diagram: a ray parallel to the axis diverges."):
+            page.insert_text((72, y), text, fontsize=11)
+            y += 16
+        frame = pymupdf.Rect(60, y, 520, y + 90)
+        page.draw_rect(frame, color=(0.8, 0.8, 0.8), width=0.75)
+        page.draw_line((120, y + 45), (460, y + 45), color=(0, 0, 0))
+        page.draw_line((250, y + 15), (250, y + 75), color=(0, 0, 1))
+        page.insert_text((260, y + 30), "Object", fontsize=7)
+        y += 110
+        page.insert_text((72, y), "ANSWER: (a) At 40 cm, real; (b) Ray diagram above.", fontsize=11)
+        for extra in range(24):                       # a typed file has at least typed.MIN_LINES lines
+            y += 16
+            page.insert_text((72, y), f"Question {39 + extra}" if extra % 2 == 0 else
+                             f"ANSWER: Line {extra} of the next answer.", fontsize=11)
+        pdf = document.tobytes()
+    source = sources.load("paper", "verified.pdf", pdf)
+    found = typed.questions(typed.read(source))["38"]
+    assert found["solved"] and found["answer"] == ["(a) At 40 cm, real; (b) Ray diagram above."]
+    assert len(found["figures"]) == 1 and found["labels"] == ["Object"]
+    key = {"kind": "solutions", "file": "paper", "code": "", "answers": {"38": {
+        "answer": "(a) At 40 cm, real; (b) Ray diagram above.", "figures": [], "or_answer": "", "or_points": [],
+        "points": ["(b) Concave Lens Ray Diagram: a ray parallel to the axis diverges."]}}}
+    _paper, completed, done = typed.complete({"questions": [{"number": "38", "section": "A"}]}, key, source)
+    assert done["figures"] == ["38"] and completed["answers"]["38"]["figures"][0]["page"] == 1
